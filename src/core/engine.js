@@ -81,6 +81,80 @@ const GradeShader = {
   `,
 };
 
+/**
+ * A procedural stand-in for an HDRI. Metal is mostly reflection, so a
+ * MeshStandardMaterial at high metalness with no environment renders almost
+ * black no matter how many lights you point at it. We build a tiny scene —
+ * a vertical gradient shell plus a few emissive panels standing in for
+ * practicals — and prefilter it into a PMREM cube.
+ */
+function environmentScene(opts) {
+  const { sky, ground, horizon, lamps, lampColor, lampPower } = opts;
+  const scene = new THREE.Scene();
+
+  const shell = new THREE.Mesh(
+    new THREE.SphereGeometry(60, 24, 16),
+    new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      depthWrite: false,
+      uniforms: {
+        uSky: { value: new THREE.Color(sky) },
+        uHorizon: { value: new THREE.Color(horizon) },
+        uGround: { value: new THREE.Color(ground) },
+      },
+      vertexShader: /* glsl */`
+        varying vec3 vDir;
+        void main() {
+          vDir = normalize(position);
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */`
+        uniform vec3 uSky, uHorizon, uGround;
+        varying vec3 vDir;
+        void main() {
+          float h = normalize(vDir).y;
+          vec3 c = h > 0.0
+            ? mix(uHorizon, uSky, pow(clamp(h, 0.0, 1.0), 0.55))
+            : mix(uHorizon, uGround, pow(clamp(-h, 0.0, 1.0), 0.5));
+          gl_FragColor = vec4(c, 1.0);
+        }
+      `,
+    })
+  );
+  scene.add(shell);
+
+  // Emissive panels give metal something with structure to reflect, which is
+  // what actually makes it read as metal rather than as grey plastic.
+  const lampMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(lampColor).multiplyScalar(lampPower) });
+  const quad = new THREE.PlaneGeometry(1, 1);
+  for (const [x, y, z, sx, sy] of lamps) {
+    const m = new THREE.Mesh(quad, lampMat);
+    m.position.set(x, y, z);
+    m.scale.set(sx, sy, 1);
+    m.lookAt(0, y * 0.35, 0);
+    scene.add(m);
+  }
+  return { scene, dispose: () => { shell.geometry.dispose(); shell.material.dispose(); quad.dispose(); lampMat.dispose(); } };
+}
+
+/** Named environments. Worlds pick one; planets tint the exterior. */
+const ENV_PRESETS = {
+  chamber: {
+    sky: 0x0a0f16, horizon: 0x1b1f26, ground: 0x120e0a,
+    lampColor: 0xffc07a, lampPower: 9,
+    lamps: [
+      [0, 26, 0, 26, 26], [22, 14, 10, 10, 6], [-20, 13, -12, 10, 6],
+      [12, 8, -24, 8, 5], [-16, 9, 20, 8, 5],
+    ],
+  },
+  exterior: {
+    sky: 0x6d86a8, horizon: 0x9aa9bd, ground: 0x3a3229,
+    lampColor: 0xfff2d8, lampPower: 16,
+    lamps: [[30, 22, 14, 16, 16]],
+  },
+};
+
 export class Engine {
   constructor(container) {
     this.container = container || document.body;
@@ -116,7 +190,9 @@ export class Engine {
     this.renderPass = new RenderPass(this.scene, this.camera);
     this.composer.addPass(this.renderPass);
 
-    this.bloom = new UnrealBloomPass(new THREE.Vector2(size.x, size.y), 0.62, 0.72, 0.72);
+    // Threshold sits above the practical lighting so only genuine emissives
+    // bloom — lower and the whole chamber hazes over.
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(size.x, size.y), 0.48, 0.68, 0.85);
     this.composer.addPass(this.bloom);
 
     this.fxaa = new ShaderPass(FXAAShader);
@@ -134,6 +210,16 @@ export class Engine {
     this._onResize = () => this.resize();
     window.addEventListener('resize', this._onResize);
     this.resize();
+
+    // Draw-call accounting has to survive a multi-pass composer, so we reset
+    // the counters once per frame instead of once per render() call.
+    this.renderer.info.autoReset = false;
+
+    /** Simulation speed multiplier. The automated playtest raises it so the
+     *  dial sequence can be observed without waiting out real time. */
+    this.timeScale = 1;
+    /** scaled elapsed seconds — what every update(dt, elapsed) receives */
+    this.elapsed = 0;
 
     this.clock = new THREE.Clock();
     this._updaters = [];
@@ -187,9 +273,14 @@ export class Engine {
   }
 
   tick() {
-    const dt = Math.min(this.clock.getDelta(), 0.05);
-    const t = this.clock.elapsedTime;
+    const raw = Math.min(this.clock.getDelta(), 0.05);
+    const dt = raw * this.timeScale;
+    // Scaled clock, so animation driven by elapsed time stays in step with
+    // animation driven by dt whatever the time scale is.
+    this.elapsed += dt;
+    const t = this.elapsed;
     this._frame++;
+    this.renderer.info.reset();
 
     this.grade.uniforms.uTime.value = t;
 
@@ -216,6 +307,37 @@ export class Engine {
         }
       }
     }
+  }
+
+  /**
+   * Install a prefiltered procedural environment so metals reflect something.
+   * `tint` (optional) recolours the exterior preset to match a planet's sky.
+   * Results are cached — PMREM generation is not cheap.
+   */
+  applyEnvironment(preset = 'chamber', tint = null, intensity = 1) {
+    if (!this._envCache) {
+      this._envCache = new Map();
+      this._pmrem = new THREE.PMREMGenerator(this.renderer);
+    }
+    const key = preset + (tint ? ':' + new THREE.Color(tint).getHexString() : '');
+    let env = this._envCache.get(key);
+    if (!env) {
+      const base = ENV_PRESETS[preset] || ENV_PRESETS.chamber;
+      const opts = { ...base };
+      if (tint) {
+        const c = new THREE.Color(tint);
+        opts.sky = c.clone().multiplyScalar(1.1).getHex();
+        opts.horizon = c.clone().lerp(new THREE.Color(0xffffff), 0.25).getHex();
+        opts.ground = c.clone().multiplyScalar(0.35).getHex();
+      }
+      const built = environmentScene(opts);
+      env = this._pmrem.fromScene(built.scene, 0.04).texture;
+      built.dispose();
+      this._envCache.set(key, env);
+    }
+    this.scene.environment = env;
+    this.scene.environmentIntensity = intensity;
+    return env;
   }
 
   /**

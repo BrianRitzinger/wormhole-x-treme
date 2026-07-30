@@ -98,7 +98,10 @@ async function hold(code, ms) {
 }
 
 console.log('loading', target.replace(root + '/', ''));
-await page.goto(pathToFileURL(target).href);
+// Boot does a lot of procedural generation before the first frame; under the
+// software rasteriser that can take a while, so don't wait for 'load'.
+page.setDefaultTimeout(180000);
+await page.goto(pathToFileURL(target).href, { waitUntil: 'domcontentloaded', timeout: 180000 });
 
 try {
   await page.waitForFunction(() => window.__game && window.__game.engine && window.__game.engine._frame > 5, { timeout: 40000 });
@@ -109,6 +112,9 @@ try {
 await probe(() => {
   const e = window.__game && window.__game.engine;
   if (e && e.lockResolution) e.lockResolution(1);
+  // The software rasteriser runs at ~1fps, so real-time waits would never
+  // reach the later beats. Advance simulated time faster instead.
+  if (e) e.timeScale = 14;
   // mirror the phase onto the window for the stats probe
   if (window.__game) {
     const b = window.__game;

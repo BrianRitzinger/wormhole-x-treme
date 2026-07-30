@@ -46,7 +46,8 @@ const errors = [];
 page.on('pageerror', (e) => errors.push(`[pageerror] ${e.message}`));
 page.on('console', (m) => { if (m.type() === 'error') errors.push(`[console] ${m.text()}`); });
 
-await page.goto(pathToFileURL(target).href);
+page.setDefaultTimeout(180000);
+await page.goto(pathToFileURL(target).href, { waitUntil: 'domcontentloaded', timeout: 180000 });
 try {
   await page.waitForFunction(() => (window.__preview && window.__preview.ready) || (window.__game && window.__game.engine), { timeout: 30000 });
 } catch {

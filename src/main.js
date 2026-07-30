@@ -284,6 +284,13 @@ class Game {
     this.engine.scene.background = env.background ?? null;
     this.engine.scene.fog = env.fog ?? null;
     this.engine.renderer.toneMappingExposure = env.exposure ?? 1.0;
+    // Metals need something to reflect. Planets tint the exterior probe with
+    // their own sky so alien worlds don't reflect an Earth-blue horizon.
+    this.engine.applyEnvironment(
+      env.envPreset || (world === this.facility ? 'chamber' : 'exterior'),
+      env.envTint || (world === this.facility ? null : env.background),
+      env.envIntensity ?? 1
+    );
     this.audio.setAmbience?.(env.ambientAudio || 'facility');
     this.audio.setSpace?.(world === this.facility ? 'chamber' : 'outdoor');
 
