@@ -928,6 +928,7 @@ export class RingDevice {
     this._pdur = 1.4;
     this._abortV = this._bandVel || 0;
     for (let k = 0; k < CLAMP_COUNT; k++) this._clampTgt[k] = 0;
+    this._motorStop();
     this._sfx('ring_spin_stop');
     this._sfx('dial_fail');
     bus.emit('ring:fail', { reason: 'aborted' });
@@ -935,6 +936,7 @@ export class RingDevice {
 
   /** Back to dormant — every clamp up, every glyph dark. */
   reset(keepPromise = false) {
+    this._motorStop();
     this._phase = 'idle';
     this._pt = 0;
     this._lockCount = 0;
@@ -968,6 +970,7 @@ export class RingDevice {
   }
 
   dispose() {
+    this._motorStop(0.05);
     this.group.traverse((o) => {
       if (o.isInstancedMesh) o.dispose();
     });
@@ -983,6 +986,27 @@ export class RingDevice {
   // Dial state machine
   // -------------------------------------------------------------------------
   _sfx(name) { bus.emit('audio:play', { name }); }
+
+  /**
+   * Sustained voices must be started through a handle we keep, not through the
+   * bus: `audio:play` discards the handle main.js gets back, so anything
+   * started that way can never be stopped. The motor loop is per-rotation, so
+   * without this it stacked one immortal drone per symbol.
+   */
+  _motorStart() {
+    this._motorStop(0.05);
+    if (this.audio && typeof this.audio.play === 'function') {
+      this._motor = this.audio.play('ring_spin_loop');
+    }
+  }
+
+  _motorStop(fade = 0.25) {
+    const m = this._motor;
+    this._motor = null;
+    if (m && typeof m.stop === 'function') {
+      try { m.stop(fade); } catch (e) { /* already gone */ }
+    }
+  }
 
   _nextSymbol() {
     this._idx++;
@@ -1016,7 +1040,7 @@ export class RingDevice {
 
     bus.emit('ring:spinstart', { index: i });
     this._sfx('ring_spin_start');
-    this._sfx('ring_spin_loop');
+    this._motorStart();
   }
 
   _stepDial(dt, sc) {
@@ -1034,6 +1058,7 @@ export class RingDevice {
         this._phase = 'settle';
         this._pt = 0;
         this._pdur = SETTLE_TIME;
+        this._motorStop();
         this._sfx('ring_spin_stop');
       }
       return;

@@ -69,6 +69,19 @@ const dialed = await page.evaluate(async () => {
 t('committing an address closes the dialler and starts dialling',
   dialed.dialerClosed === true, JSON.stringify(dialed));
 
+// The motor must still be audible while the band is turning — the fix has to
+// stop the loop, not delete it.
+const spinning = await page.evaluate(() => {
+  const a = window.__game.audio;
+  const live = [...(a._active || [])].filter((h) => !h.stopped);
+  return {
+    spinLoops: live.filter((h) => h.name === 'ring_spin_loop').length,
+    ringPhase: window.__game.ring._phase,
+  };
+});
+t('the motor loop is audible while the band is turning',
+  spinning.spinLoops >= 1, JSON.stringify(spinning));
+
 // --- 4. the horizon eventually opens --------------------------------------
 let horizonOpen = false;
 try {
@@ -97,6 +110,25 @@ const crossing = await page.evaluate(() => {
 t('walking through the aperture registers as a crossing',
   crossing.through && crossing.reverse && !crossing.parallel && !crossing.offDisc,
   JSON.stringify(crossing));
+
+// --- 6. no sustained voice outlives the dial --------------------------------
+// The motor loop is started once per symbol. It used to go out through the
+// fire-and-forget `audio:play` bus event, which discards the handle, so seven
+// immortal drones stacked up per dial and rode through the wormhole with you.
+const voices = await page.evaluate(() => {
+  const a = window.__game.audio;
+  const live = [...(a._active || [])].filter((h) => !h.stopped);
+  const tally = {};
+  for (const h of live) tally[h.name] = (tally[h.name] || 0) + 1;
+  return {
+    sustained: live.filter((h) => h.sustained).map((h) => h.name),
+    spinLoops: live.filter((h) => h.name === 'ring_spin_loop').length,
+    tally,
+  };
+});
+t('the ring motor loop does not outlive the dial',
+  voices.spinLoops === 0, JSON.stringify(voices));
+
 console.log('\n=== INTERACTION TEST ===');
 for (const r of results) console.log(`${r.pass ? 'PASS' : 'FAIL'}  ${r.name}${r.pass ? '' : '  -> ' + r.detail}`);
 console.log(`errors: ${errors.length}`);
