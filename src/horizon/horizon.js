@@ -187,6 +187,7 @@ export class EventHorizon {
       uCalm: { value: 1 },
       uMeniscus: { value: 1 },
       uDir: { value: burstDir < 0 ? -1 : 1 },
+      uGain: { value: 1.45 },
     };
 
     this._buildPool();
@@ -276,6 +277,7 @@ export class EventHorizon {
         uniform float uTime, uRadius, uEnergy, uAgitate, uSpin, uVortex,
                       uOpacity, uReveal, uSuck, uCalm, uMeniscus;
         uniform vec3 uDeep, uMid, uHot, uViolet;
+        uniform float uGain;
         varying vec2 vLocal;
         varying float vR;
         varying vec3 vView;
@@ -373,6 +375,12 @@ export class EventHorizon {
           float core = uVortex * pow(1.0 - smoothstep(0.0, 0.60, r), 3.0);
           col += mix(uHot, uViolet, 0.30) * core * 2.6;
           col *= 1.0 + uEnergy * 0.60;
+
+          // A dozen additive terms stack up well past 1.0 and the pool
+          // saturates to a white hole. Roll off softly instead of clamping so
+          // the caustic structure survives, then push the peak back above 1
+          // by a controlled amount so it still drives the bloom.
+          col = (col / (1.0 + col * 0.60)) * uGain;
 
           float a = uOpacity * exists * smoothstep(1.004, 0.975, r);
           a = clamp(a * (0.88 + fres * 0.40), 0.0, 1.0);

@@ -289,7 +289,13 @@ class Game {
     this.engine.applyEnvironment(
       env.envPreset || (world === this.facility ? 'chamber' : 'exterior'),
       env.envTint || (world === this.facility ? null : env.background),
-      env.envIntensity ?? 1
+      // Deliberately low: this probe exists so metal has something to
+      // reflect, not to light the scene. The practical lights do that, and a
+      // strong probe just flattens the room into flat ambient.
+      // Planets already carry a hemisphere light tuned per biome, so the probe
+      // is kept very low outdoors — enough for the ring to reflect the sky
+      // without adding a second ambient term that blows out pale worlds.
+      env.envIntensity ?? (world === this.facility ? 0.28 : 0.16)
     );
     this.audio.setAmbience?.(env.ambientAudio || 'facility');
     this.audio.setSpace?.(world === this.facility ? 'chamber' : 'outdoor');
@@ -307,7 +313,9 @@ class Game {
       _fwd.set(0, 0, 1).applyAxisAngle(UP, anchor.yaw || 0);
       const p = anchor.position.clone().addScaledVector(_fwd, 4.0);
       p.y = world.heightAt(p.x, p.z);
-      spawn = { position: p, yaw: anchor.yaw || 0 };
+      // Step out facing away from the ring, so the first frame of a new world
+      // is the world rather than the back of the device you just came through.
+      spawn = { position: p, yaw: (anchor.yaw || 0) + Math.PI };
     }
     this.player.enterWorld(world, spawn);
 

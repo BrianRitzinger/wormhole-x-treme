@@ -17,7 +17,7 @@ export async function startPreview(opts) {
   const { scene, camera } = engine;
 
   scene.background = new THREE.Color(opts.background ?? 0x0a0d12);
-  engine.applyEnvironment(opts.envPreset || 'chamber', opts.envTint || null, opts.envIntensity ?? 1);
+  engine.applyEnvironment(opts.envPreset || 'chamber', opts.envTint || null, opts.envIntensity ?? 0.3);
   if (opts.fog !== false) scene.fog = new THREE.Fog(opts.fog ?? 0x0a0d12, 30, 180);
 
   if (opts.lights !== false) {

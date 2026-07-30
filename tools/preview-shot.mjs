@@ -43,8 +43,12 @@ const browser = await chromium.launch({
 const page = await (await browser.newContext({ viewport: { width, height } })).newPage();
 
 const errors = [];
+const logs = [];
 page.on('pageerror', (e) => errors.push(`[pageerror] ${e.message}`));
-page.on('console', (m) => { if (m.type() === 'error') errors.push(`[console] ${m.text()}`); });
+page.on('console', (m) => {
+  logs.push(`[${m.type()}] ${m.text()}`);
+  if (m.type() === 'error') errors.push(`[console] ${m.text()}`);
+});
 
 page.setDefaultTimeout(180000);
 await page.goto(pathToFileURL(target).href, { waitUntil: 'domcontentloaded', timeout: 180000 });
@@ -99,6 +103,9 @@ const stats = await page.evaluate(() => {
 });
 
 writeFileSync(resolve(outDir, 'report.json'), JSON.stringify({ target, stats, errors }, null, 2));
+// Subsystems that verify by assertion rather than by image (audio, physics)
+// report through the console, so keep the whole transcript.
+writeFileSync(resolve(outDir, 'console.log'), logs.join('\n'));
 console.log('\nstats', stats);
 console.log('errors:', errors.length);
 for (const e of errors.slice(0, 20)) console.log('  ', e);

@@ -1105,15 +1105,25 @@ export function buildFacility({ rng } = {}) {
   const hemi = new THREE.HemisphereLight(0x4a6079, 0x1a130c, 0.5);
   lights.push(hemi);
 
-  const daisSpot = new THREE.SpotLight(0xffc07a, 90, 30, 0.72, 0.55, 1.6);
-  daisSpot.position.set(0, 13.5, -13.5);
-  daisSpot.target.position.set(0, 2.2, -17.5);
+  // Aimed at the middle of the ring, not at the deck it stands on — the device
+  // is dark bronze against a dark wall and needs the key on its mass to read
+  // as the focal point of the room.
+  const daisSpot = new THREE.SpotLight(0xffc07a, 240, 34, 0.80, 0.5, 1.5);
+  daisSpot.position.set(0, 13.5, -11.0);
+  daisSpot.target.position.set(0, DAIS_Y + 4.0, RING_Z);
   daisSpot.castShadow = true;
   daisSpot.shadow.mapSize.set(1024, 1024);
   daisSpot.shadow.camera.near = 2;
   daisSpot.shadow.camera.far = 34;
   daisSpot.shadow.bias = -0.0022;
   lights.push(daisSpot, daisSpot.target);
+
+  // Cool rim from behind and below the dais. Pure separation light: it throws
+  // an edge on the ring's silhouette so it lifts off the back wall.
+  const ringRim = new THREE.SpotLight(0x7fb0ff, 130, 26, 0.95, 0.7, 1.5);
+  ringRim.position.set(0, DAIS_Y + 1.0, RING_Z - 5.2);
+  ringRim.target.position.set(0, DAIS_Y + 4.2, RING_Z);
+  lights.push(ringRim, ringRim.target);
 
   const floorSpot = new THREE.SpotLight(0xffb473, 70, 30, 0.8, 0.6, 1.6);
   floorSpot.position.set(0, 12.6, 2.5);
@@ -1195,7 +1205,9 @@ export function buildFacility({ rng } = {}) {
     group,
     colliders,
     heightAt,
-    spawn: { position: new THREE.Vector3(SPAWN_POS[0], 0, SPAWN_POS[2]), yaw: Math.PI },
+    // yaw 0 looks down -Z. The player forward is (-sin yaw, -cos yaw), so this
+    // is what puts the ring at the far end of the room in the opening frame.
+    spawn: { position: new THREE.Vector3(SPAWN_POS[0], 0, SPAWN_POS[2]), yaw: 0 },
     ringAnchor: { position: new THREE.Vector3(0, DAIS_Y, RING_Z), yaw: 0 },
     consoleAnchor: { position: consolePosition, yaw: 0 },
     /** klaxon control, also driven automatically off the `phase` bus event */

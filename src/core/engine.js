@@ -141,8 +141,8 @@ function environmentScene(opts) {
 /** Named environments. Worlds pick one; planets tint the exterior. */
 const ENV_PRESETS = {
   chamber: {
-    sky: 0x0a0f16, horizon: 0x1b1f26, ground: 0x120e0a,
-    lampColor: 0xffc07a, lampPower: 9,
+    sky: 0x0a0f16, horizon: 0x14171c, ground: 0x0c0a08,
+    lampColor: 0xffc07a, lampPower: 3.0,
     lamps: [
       [0, 26, 0, 26, 26], [22, 14, 10, 10, 6], [-20, 13, -12, 10, 6],
       [12, 8, -24, 8, 5], [-16, 9, 20, 8, 5],
@@ -150,7 +150,7 @@ const ENV_PRESETS = {
   },
   exterior: {
     sky: 0x6d86a8, horizon: 0x9aa9bd, ground: 0x3a3229,
-    lampColor: 0xfff2d8, lampPower: 16,
+    lampColor: 0xfff2d8, lampPower: 6,
     lamps: [[30, 22, 14, 16, 16]],
   },
 };

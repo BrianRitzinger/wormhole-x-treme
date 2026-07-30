@@ -123,7 +123,7 @@ export const SOUNDS = {
   // A sealed relay throwing over: contact strike, plastic body, armature
   // settling a few milliseconds later. Deliberately not a tone.
   ui_click: {
-    bus: 'ui', gain: 6.0, wet: 0.06,
+    bus: 'ui', gain: 24.0, wet: 0.06,
     build(v) {
       transient(v, { freq: 2600, q: 2.6, dur: 0.022, level: 0.55, sweep: 1500 });
       transient(v, { at: 0.001, freq: 6200, q: 1.4, dur: 0.008, level: 0.30 });
@@ -619,7 +619,7 @@ function footsteps() {
   const SURFACES = {
     // grated steel plate: sharp contact plus a real ring
     footstep_metal: {
-      gain: 3.2, wet: 0.3,
+      gain: 5.6, wet: 0.3,
       build(v) {
         const r = v.rng;
         const p = 0.88 + r() * 0.28;
@@ -633,7 +633,7 @@ function footsteps() {
     },
     // poured concrete: dry, sharp, no sustain at all
     footstep_concrete: {
-      gain: 3.0, wet: 0.24,
+      gain: 5.4, wet: 0.24,
       build(v) {
         const r = v.rng;
         const p = 0.9 + r() * 0.24;
@@ -646,7 +646,7 @@ function footsteps() {
     },
     // loose regolith: soft attack, dull, a little grit trailing off
     footstep_dirt: {
-      gain: 3.4, wet: 0.16,
+      gain: 7.0, wet: 0.16,
       build(v) {
         const r = v.rng;
         const p = 0.85 + r() * 0.3;

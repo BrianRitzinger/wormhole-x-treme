@@ -517,7 +517,10 @@ export function makeMaterials(rng) {
 
   // --- emissives. Colour components above 1 push the bloom threshold. ---
   M.bulb = new THREE.MeshBasicMaterial({ color: new THREE.Color(4.0, 2.3, 1.05), fog: false });
-  M.coolStrip = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.55, 1.0, 1.85) });
+  // Kept just over the bloom threshold in blue so the strips read as lit
+  // fixtures. Higher and the long gallery strip blooms into a white sabre
+  // slashing across the frame.
+  M.coolStrip = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.26, 0.52, 0.98) });
   M.warmStrip = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.7, 1.0, 0.42) });
   M.klaxon = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.30, 0.035, 0.02) });
   M.monitor = new THREE.MeshBasicMaterial({ map: screenCool, color: new THREE.Color(1.5, 1.5, 1.5) });

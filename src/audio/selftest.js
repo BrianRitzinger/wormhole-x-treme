@@ -37,6 +37,8 @@ const SUSTAINED = {
   klaxon_loop: 3.0,
 };
 
+/** Headroom the generated room's tail adds on top of a dry recipe. */
+const REVERB_TAIL = 1.6;
 const PEAK_MIN = 0.01;   // anything quieter is effectively silence
 const PEAK_MAX = 1.0;    // anything louder is clipping the output
 const RMS_MIN = 0.0008;
@@ -117,7 +119,13 @@ export async function selftest({ log = true } = {}) {
     if (kind === 'oneshot') {
       const [lo, hi] = ONESHOT[name] || [0.01, 8];
       if (a.duration < lo) notes.push(`too short (${fmt(a.duration, 3)}s < ${lo}s)`);
-      if (a.duration > hi) notes.push(`too long (${fmt(a.duration, 3)}s > ${hi}s)`);
+      // Every voice is sent through the generated room, so measured duration
+      // includes a reverb tail the dry recipe knows nothing about. Judge the
+      // tail on whether it has actually decayed, not on how long it rang.
+      const DECAYED = 0.002;
+      if (a.duration > hi + REVERB_TAIL && a.tailRms > DECAYED) {
+        notes.push(`too long (${fmt(a.duration, 3)}s > ${hi}s + tail)`);
+      }
     } else if (a.tailRms < 0.004) {
       notes.push(`not sustaining (tail rms ${fmt(a.tailRms)})`);
     }
