@@ -1,10 +1,14 @@
 // Wormhole X-Treme — entry point and game flow orchestration.
+//
+// Owns the phase machine and the hand-offs between subsystems. Every
+// subsystem is addressed through the contracts in ARCHITECTURE.md; nothing
+// here reaches inside one.
 
 import * as THREE from 'three';
 import { Engine } from './core/engine.js';
 import { bus, state, Phase, setPhase } from './core/bus.js';
-import { hashString, makeRNG } from './core/rng.js';
-import { addressToString, isValidAddress, ORIGIN_GLYPH, randomAddress } from './core/glyphs.js';
+import { makeRNG } from './core/rng.js';
+import { addressToString, isValidAddress, randomAddress } from './core/glyphs.js';
 
 import { buildFacility } from './facility/facility.js';
 import { buildPlanet } from './planet/planet.js';
@@ -15,6 +19,17 @@ import { AudioEngine } from './audio/audio.js';
 import { UI } from './ui/ui.js';
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** The facility's own coordinates — what an offworld ring dials to come back. */
+const HOME_ADDRESS = randomAddress('home-installation');
+
+/** How long the aperture stays up if nobody uses it. */
+const IDLE_COLLAPSE_MS = 150000;
+/** Grace period after arriving before the horizon will send you back. */
+const REENTRY_LOCKOUT_MS = 1800;
+
+const UP = new THREE.Vector3(0, 1, 0);
+const _fwd = new THREE.Vector3();
 
 class Game {
   constructor() {
@@ -27,26 +42,36 @@ class Game {
     this.activeWorld = null;
     this.ring = null;
     this.horizon = null;
+    /** blocks input-driven transitions while a scripted sequence runs */
     this.busy = false;
+    this.dialerOpen = false;
+    this.reentryUntil = 0;
+    this.pendingAddress = null;
 
-    // route bus audio requests
+    this.knownAddresses = [
+      { address: randomAddress('archive-first-light'), label: 'ARCHIVE 001 — FIRST LIGHT' },
+      { address: randomAddress('archive-second-sun'), label: 'ARCHIVE 002 — SECOND SUN' },
+      { address: randomAddress('archive-deep-quiet'), label: 'ARCHIVE 003 — DEEP QUIET' },
+      { address: randomAddress('archive-long-dark'), label: 'ARCHIVE 004 — LONG DARK' },
+    ];
+
     bus.on('audio:play', ({ name, opts }) => this.audio.play(name, opts));
-
     this._wireEvents();
-    window.__game = this; // debug / automated-critic hook
+    this._wireGestures();
+
+    window.__game = this; // hook for the automated playtest harness
   }
+
+  // -------------------------------------------------------------------------
 
   async boot() {
     this.ui.showBoot();
     setPhase(Phase.BOOT);
 
-    // Build the home facility.
-    const rng = makeRNG('facility-alpha');
-    this.facility = buildFacility({ rng });
+    this.facility = buildFacility({ rng: makeRNG('installation-alpha') });
     this.worlds.set('facility', this.facility);
 
-    // The ring device and its horizon live in whichever world the player is in.
-    this.ring = new RingDevice({ rng: makeRNG('ring'), audio: this.audio });
+    this.ring = new RingDevice({ rng: makeRNG('ring-device'), audio: this.audio });
     this.horizon = new EventHorizon({ radius: this.ring.apertureRadius });
     this.ring.group.add(this.horizon.group);
 
@@ -55,101 +80,132 @@ class Game {
     await this.enterWorld(this.facility, { fromTransit: false });
     this.engine.start();
 
-    await wait(120);
+    // Let a couple of frames render behind the boot screen so the first
+    // thing revealed is a warm scene rather than a black one.
+    await wait(400);
     this.ui.hideBoot();
     setPhase(Phase.IDLE);
     this.ui.setObjective('Reach the dialling console on the chamber floor.');
-    this.knownAddresses = [
-      { address: randomAddress('first-light'), label: 'ARCHIVE ENTRY 001' },
-      { address: randomAddress('second-sun'), label: 'ARCHIVE ENTRY 002' },
-      { address: randomAddress('deep-quiet'), label: 'ARCHIVE ENTRY 003' },
-    ];
+    this.audio.setListener?.(this.engine.camera);
+  }
+
+  /** AudioContext and pointer lock both require a real user gesture. */
+  _wireGestures() {
+    const engage = async () => {
+      await this.audio.resume?.();
+      if (!this.dialerOpen && !this.paused && state.phase !== Phase.BOOT) this.player.lock();
+    };
+    this.engine.renderer.domElement.addEventListener('mousedown', engage);
+    document.addEventListener('mousedown', engage, { once: true });
+    addEventListener('keydown', (e) => {
+      if (e.code === 'KeyM') this.audio.toggleMute?.();
+    });
   }
 
   _wireEvents() {
     bus.on('player:interact', ({ id }) => {
-      if (this.busy) return;
-      if (id === 'console') this.openDialer();
-      if (id === 'artifact') this.collectArtifact();
-      if (id === 'ring-return') this.openDialer(true);
+      if (this.busy || this.dialerOpen) return;
+      if (id === 'console' || id === 'ring-return') this.openDialer(id === 'ring-return');
+      else if (id === 'artifact') this.collectArtifact();
     });
 
     bus.on('ui:dial', ({ address }) => this.beginDial(address));
+    bus.on('ui:dialcancel', () => this.closeDialer());
 
     bus.on('ring:chevronlock', ({ index, ok }) => {
-      this.ui.subtitle(ok ? `SYMBOL ${index + 1} LOCKED` : 'SYMBOL REJECTED', 1200);
+      this.ui.subtitle(ok ? `SYMBOL ${index + 1} ENCODED` : 'SYMBOL REJECTED', 1600);
     });
 
     bus.on('world:artifactfound', ({ name, description }) => {
       state.recovered.push({ name, description });
-      this.ui.toast(`RECOVERED — ${name}`, 4200);
-      this.ui.setObjective('Return through the aperture.');
-      this.audio.play('artifact_pickup');
+      this.ui.toast(`SAMPLE RECOVERED\n${name}`, 4600);
+      if (description) this.ui.subtitle(description, 5200);
+      this.ui.setObjective('Return to the aperture and dial home.');
     });
   }
 
+  // -------------------------------------------------------------------------
+
   openDialer(returning = false) {
+    if (this.dialerOpen || this.busy) return;
     if (state.phase !== Phase.IDLE && state.phase !== Phase.OFFWORLD) return;
+    this.dialerOpen = true;
     this.player.setFrozen(true);
     this.player.unlock();
     this.ui.openDialer({
       returning,
       known: this.knownAddresses,
-      homeAddress: this.homeAddress,
+      homeAddress: HOME_ADDRESS,
+      visited: Array.from(state.visited),
     });
+  }
+
+  closeDialer() {
+    if (!this.dialerOpen) return;
+    this.dialerOpen = false;
+    this.ui.closeDialer();
+    this.player.setFrozen(false);
+    this.player.lock();
   }
 
   async beginDial(address) {
     if (this.busy) return;
     if (!isValidAddress(address)) {
       this.audio.play('ui_error');
-      this.ui.toast('INVALID SEQUENCE', 2000);
+      this.ui.toast('INVALID SEQUENCE', 2200);
       return;
     }
     this.busy = true;
-    this.ui.closeDialer();
-    this.player.setFrozen(false);
-    this.player.lock();
+    this.closeDialer();
     setPhase(Phase.DIALING);
     state.address = address.slice();
     this.ui.setObjective('Stand clear of the aperture.');
 
-    const ok = await this.ring.dial(address);
+    let ok = false;
+    try {
+      ok = await this.ring.dial(address);
+    } catch (e) {
+      console.error('[dial] ring failed', e);
+    }
+
     if (!ok) {
+      this.ring.reset();
       setPhase(state.location === 'facility' ? Phase.IDLE : Phase.OFFWORLD);
-      this.ui.toast('SEQUENCE FAILED — NO LOCK', 3000);
+      this.ui.toast('SEQUENCE FAILED — NO LOCK', 3200);
+      this.ui.setObjective(this._idleObjective());
       this.busy = false;
       return;
     }
 
     setPhase(Phase.OPEN);
-    await this.horizon.open();
-    this.audio.play('horizon_burst');
-    this.engine.flash(0.85, 0x9fd8ff, 2.2);
-
     this.pendingAddress = address;
+    await this.horizon.open();
+
     this.ui.setObjective('Step through the aperture.');
     this.busy = false;
 
-    // horizon auto-collapses if unused
     clearTimeout(this._collapseTimer);
-    this._collapseTimer = setTimeout(() => this.collapse(), 180000);
+    this._collapseTimer = setTimeout(() => this.collapse(), IDLE_COLLAPSE_MS);
   }
 
   async collapse() {
+    clearTimeout(this._collapseTimer);
     if (!this.horizon.isOpen) return;
     setPhase(Phase.SHUTDOWN);
     await this.horizon.close();
     this.ring.reset();
     setPhase(state.location === 'facility' ? Phase.IDLE : Phase.OFFWORLD);
-    this.ui.setObjective(
-      state.location === 'facility'
-        ? 'Use the dialling console.'
-        : 'Use the ring pedestal to dial home.'
-    );
+    this.ui.setObjective(this._idleObjective());
   }
 
-  /** Called by update() when the player walks through an open horizon. */
+  _idleObjective() {
+    if (state.location === 'facility') return 'Use the dialling console.';
+    return state.recovered.length
+      ? 'Use the ring pedestal to dial home.'
+      : 'Survey the surface, then dial home from the pedestal.';
+  }
+
+  /** Player walked through an open aperture. */
   async transit() {
     if (this.busy) return;
     this.busy = true;
@@ -157,19 +213,22 @@ class Game {
     setPhase(Phase.TRANSIT);
     this.player.setFrozen(true);
     this.audio.play('transit');
-    this.engine.flash(1.0, 0xdff2ff, 0.9);
+    this.engine.flash(1.0, 0xdff2ff, 1.1);
 
-    // fade out
-    for (let i = 0; i <= 12; i++) {
-      this.engine.fade = i / 12;
-      await wait(16);
-    }
+    await this._fadeTo(1, 260);
 
     const goingOut = state.location === 'facility';
     let target;
     if (goingOut) {
-      const key = addressToString(this.pendingAddress);
-      if (!this.worlds.has(key)) this.worlds.set(key, buildPlanet(key));
+      const key = addressToString(this.pendingAddress || HOME_ADDRESS);
+      if (!this.worlds.has(key)) {
+        try {
+          this.worlds.set(key, buildPlanet(key));
+        } catch (e) {
+          console.error('[transit] planet generation failed', e);
+          this.worlds.set(key, this.facility);
+        }
+      }
       target = this.worlds.get(key);
       state.location = 'offworld';
       state.visited.add(key);
@@ -179,23 +238,22 @@ class Game {
     }
 
     await this.enterWorld(target, { fromTransit: true });
-    await wait(220);
-
-    for (let i = 12; i >= 0; i--) {
-      this.engine.fade = i / 12;
-      await wait(16);
-    }
+    await wait(260);
+    await this._fadeTo(0, 320);
 
     this.player.setFrozen(false);
+    this.player.lock();
     setPhase(goingOut ? Phase.OFFWORLD : Phase.IDLE);
+    this.reentryUntil = performance.now() + REENTRY_LOCKOUT_MS;
     this.busy = false;
 
-    // the aperture stays open behind you for a few seconds, then collapses
-    setTimeout(() => this.collapse(), 6000);
+    // The aperture holds behind you for a moment, then shuts down.
+    clearTimeout(this._collapseTimer);
+    this._collapseTimer = setTimeout(() => this.collapse(), 7000);
 
     if (goingOut) {
+      this.ui.toast(target.displayName || 'UNCHARTED WORLD', 4200);
       this.ui.setObjective('Survey the surface. Recover whatever is out there.');
-      this.ui.toast(target.displayName || 'UNCHARTED WORLD', 4000);
     } else {
       this.ui.setObjective(
         state.recovered.length
@@ -205,6 +263,16 @@ class Game {
     }
   }
 
+  async _fadeTo(v, ms) {
+    const from = this.engine.fade;
+    const steps = Math.max(1, Math.round(ms / 16));
+    for (let i = 1; i <= steps; i++) {
+      this.engine.fade = from + (v - from) * (i / steps);
+      await wait(16);
+    }
+    this.engine.fade = v;
+  }
+
   async enterWorld(world, { fromTransit }) {
     if (this.activeWorld === world) return;
     if (this.activeWorld) this.engine.scene.remove(this.activeWorld.group);
@@ -212,48 +280,52 @@ class Game {
     this.activeWorld = world;
     this.engine.scene.add(world.group);
 
-    const env = world.environment;
-    this.engine.scene.background = env.background;
-    this.engine.scene.fog = env.fog;
+    const env = world.environment || {};
+    this.engine.scene.background = env.background ?? null;
+    this.engine.scene.fog = env.fog ?? null;
     this.engine.renderer.toneMappingExposure = env.exposure ?? 1.0;
-    this.audio.setAmbience(env.ambientAudio);
+    this.audio.setAmbience?.(env.ambientAudio || 'facility');
+    this.audio.setSpace?.(world === this.facility ? 'chamber' : 'outdoor');
 
-    // reposition the ring device into this world's anchor
+    // Move the ring device into this world's anchor.
     const anchor = world.ringAnchor;
     world.group.add(this.ring.group);
     this.ring.group.position.copy(anchor.position);
-    this.ring.group.rotation.set(0, anchor.yaw, 0);
+    this.ring.group.rotation.set(0, anchor.yaw || 0, 0);
     this.ring.group.updateMatrixWorld(true);
 
-    // spawn: coming out of the wormhole you arrive just in front of the ring
     let spawn = world.spawn;
     if (fromTransit) {
-      const fwd = new THREE.Vector3(0, 0, 1).applyAxisAngle(new THREE.Vector3(0, 1, 0), anchor.yaw);
-      const p = anchor.position.clone().addScaledVector(fwd, 3.2);
-      p.y = world.heightAt(p.x, p.z) + 0.02;
-      spawn = { position: p, yaw: anchor.yaw };
+      // Arriving, you step out of the aperture facing away from the ring.
+      _fwd.set(0, 0, 1).applyAxisAngle(UP, anchor.yaw || 0);
+      const p = anchor.position.clone().addScaledVector(_fwd, 4.0);
+      p.y = world.heightAt(p.x, p.z);
+      spawn = { position: p, yaw: anchor.yaw || 0 };
     }
     this.player.enterWorld(world, spawn);
 
-    // register the return pedestal offworld
+    // Offworld there's no console — the return vector is dialled at a pedestal
+    // beside the ring.
     bus.emit('interact:clear', { id: 'ring-return' });
     if (world !== this.facility) {
-      const fwd = new THREE.Vector3(0, 0, 1).applyAxisAngle(new THREE.Vector3(0, 1, 0), anchor.yaw);
-      const pedestal = anchor.position.clone().addScaledVector(fwd, 6.5);
+      _fwd.set(0, 0, 1).applyAxisAngle(UP, anchor.yaw || 0);
+      const pedestal = anchor.position.clone().addScaledVector(_fwd, 6.0);
+      pedestal.y = world.heightAt(pedestal.x, pedestal.z);
       bus.emit('interact:register', {
         id: 'ring-return',
         position: pedestal,
-        radius: 3.0,
-        label: 'Dial home',
+        radius: 3.2,
+        label: 'Dial return vector',
       });
-      this.homeAddress = null; // offworld dialler auto-fills the return address
     }
   }
 
   collectArtifact() {
-    const w = this.activeWorld;
-    if (w && w.artifact && w.artifact.collect) w.artifact.collect();
+    const a = this.activeWorld && this.activeWorld.artifact;
+    if (a && a.collect) a.collect();
   }
+
+  // -------------------------------------------------------------------------
 
   update(dt, t) {
     state.time = t;
@@ -263,10 +335,9 @@ class Game {
     }
     this.ring.update(dt, t);
     this.horizon.update(dt, t);
-    this.ui.update?.(dt, t);
+    if (this.ui.update) this.ui.update(dt, t);
 
-    // walk-through detection
-    if (this.horizon.isOpen && !this.busy) {
+    if (this.horizon.isOpen && !this.busy && performance.now() > this.reentryUntil) {
       const prev = this.player.previousPosition;
       const cur = this.player.position;
       if (prev && this.horizon.crossed(prev, cur)) this.transit();
@@ -282,6 +353,6 @@ game.boot().catch((err) => {
   const el = document.getElementById('boot-error');
   if (el) {
     el.style.display = 'block';
-    el.textContent = 'Failed to start: ' + (err && err.message ? err.message : err);
+    el.textContent = 'Failed to start: ' + (err && err.stack ? err.stack : err);
   }
 });

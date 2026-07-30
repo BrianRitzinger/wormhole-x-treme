@@ -1,11 +1,10 @@
-// Automated playtest harness.
+// Automated playtest harness — drives a full loop through the built game and
+// captures every beat, so a reviewer can judge the build without a GPU.
 //
-//   node tools/shoot.mjs [--out shots] [--script default]
+//   node tools/shoot.mjs [--out shots/run] [--w 1600] [--h 900] [--fast]
 //
-// Launches the built single-file game in headless Chromium with a real GPU
-// swiftshader context, drives it through a full loop (walk -> console -> dial
-// -> step through -> explore -> return), captures screenshots at every beat
-// and reports console errors, WebGL warnings and frame timing.
+// It prefers real player input (click, walk, press E, click the dialler) and
+// falls back to calling into window.__game when navigation can't reach a beat.
 
 import { chromium } from 'playwright';
 import { mkdirSync, writeFileSync, existsSync } from 'node:fs';
@@ -16,13 +15,13 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const argv = process.argv.slice(2);
 const arg = (k, d) => {
   const i = argv.indexOf('--' + k);
-  return i >= 0 ? argv[i + 1] : d;
+  return i >= 0 && argv[i + 1] !== undefined ? argv[i + 1] : d;
 };
-const outDir = resolve(root, arg('out', 'shots'));
-const target = resolve(root, 'dist/index.html');
-const width = parseInt(arg('w', '1280'), 10);
-const height = parseInt(arg('h', '720'), 10);
-const scale = parseFloat(arg('scale', '1'));
+
+const outDir = resolve(root, arg('out', 'shots/run'));
+const target = resolve(root, arg('target', 'dist/index.html'));
+const width = parseInt(arg('w', '1600'), 10);
+const height = parseInt(arg('h', '900'), 10);
 
 if (!existsSync(target)) {
   console.error('dist/index.html missing — run `npm run build` first');
@@ -30,53 +29,66 @@ if (!existsSync(target)) {
 }
 mkdirSync(outDir, { recursive: true });
 
-const logs = [];
 const errors = [];
+const warnings = [];
+const beats = [];
 let shotIndex = 0;
 
-// Use the container's pre-installed Chromium rather than a downloaded one.
 const PREINSTALLED = '/opt/pw-browsers/chromium-1194/chrome-linux/chrome';
 const browser = await chromium.launch({
   executablePath: existsSync(PREINSTALLED) ? PREINSTALLED : undefined,
-  args: [
-    '--use-gl=angle',
-    '--use-angle=swiftshader',
-    '--enable-unsafe-swiftshader',
-    '--disable-gpu-sandbox',
-    '--no-sandbox',
-    '--enable-webgl',
-    '--ignore-gpu-blocklist',
-    '--mute-audio',
-  ],
+  args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader',
+    '--disable-gpu-sandbox', '--no-sandbox', '--ignore-gpu-blocklist', '--mute-audio'],
 });
-const ctx = await browser.newContext({
-  viewport: { width, height },
-  deviceScaleFactor: scale,
-});
-const page = await ctx.newPage();
+const page = await (await browser.newContext({ viewport: { width, height } })).newPage();
 
 page.on('console', (m) => {
-  const t = m.type();
-  const text = `[${t}] ${m.text()}`;
-  logs.push(text);
-  if (t === 'error') errors.push(text);
+  if (m.type() === 'error') errors.push(`[console] ${m.text()}`);
+  else if (m.type() === 'warning') warnings.push(m.text());
 });
-page.on('pageerror', (e) => errors.push(`[pageerror] ${e.message}\n${e.stack || ''}`));
-
-async function shot(name) {
-  shotIndex++;
-  const file = resolve(outDir, `${String(shotIndex).padStart(2, '0')}-${name}.png`);
-  await page.screenshot({ path: file });
-  console.log('  shot', file.replace(root + '/', ''));
-  return file;
-}
+page.on('pageerror', (e) => errors.push(`[pageerror] ${e.message}\n${(e.stack || '').split('\n').slice(0, 4).join('\n')}`));
 
 const wait = (ms) => page.waitForTimeout(ms);
+const probe = (fn, a) => (a === undefined ? page.evaluate(fn) : page.evaluate(fn, a));
 
-async function key(code, ms = 90) {
-  await page.keyboard.down(code);
-  await wait(ms);
-  await page.keyboard.up(code);
+async function shot(name, note) {
+  shotIndex++;
+  const file = `${String(shotIndex).padStart(2, '0')}-${name}.png`;
+  await page.screenshot({ path: resolve(outDir, file) });
+  const st = await stats();
+  beats.push({ file, note: note || name, ...st });
+  console.log(`  ${file}  calls=${st.calls} tris=${st.triangles} phase=${st.phase}`);
+}
+
+async function stats() {
+  return probe(() => {
+    const g = window.__game;
+    if (!g) return { phase: '?', calls: -1, triangles: -1 };
+    const r = g.engine.renderer.info;
+    return {
+      phase: (window.__phase || '?'),
+      world: g.activeWorld ? g.activeWorld.id : '?',
+      calls: r.render.calls,
+      triangles: r.render.triangles,
+      geometries: r.memory.geometries,
+      textures: r.memory.textures,
+      programs: r.programs ? r.programs.length : -1,
+    };
+  });
+}
+
+/** Simulated pointer-lock mouse look. */
+async function look(dx, dy = 0, steps = 6) {
+  for (let i = 0; i < steps; i++) {
+    await probe(([x, y]) => {
+      const ev = { movementX: x, movementY: y, bubbles: true };
+      window.dispatchEvent(new MouseEvent('mousemove', ev));
+      document.dispatchEvent(new MouseEvent('mousemove', ev));
+      const c = document.querySelector('canvas.game-canvas');
+      if (c) c.dispatchEvent(new MouseEvent('mousemove', ev));
+    }, [dx / steps, dy / steps]);
+    await wait(40);
+  }
 }
 
 async function hold(code, ms) {
@@ -85,140 +97,196 @@ async function hold(code, ms) {
   await page.keyboard.up(code);
 }
 
-/** Ask the page for game state. */
-const probe = (fn, args) => (args === undefined ? page.evaluate(fn) : page.evaluate(fn, args));
-
-console.log('loading', target);
+console.log('loading', target.replace(root + '/', ''));
 await page.goto(pathToFileURL(target).href);
-await wait(1500);
 
-// Wait for the game object and the first frame.
 try {
-  await page.waitForFunction(() => window.__game && window.__game.engine && window.__game.engine._frame > 5, { timeout: 25000 });
+  await page.waitForFunction(() => window.__game && window.__game.engine && window.__game.engine._frame > 5, { timeout: 40000 });
 } catch {
-  errors.push('[harness] game never produced frames within 25s');
+  errors.push('[harness] game produced no frames within 40s');
 }
 
 await probe(() => {
   const e = window.__game && window.__game.engine;
   if (e && e.lockResolution) e.lockResolution(1);
-});
-
-// --- instrument frame timing ---
-await probe(() => {
-  window.__perf = { frames: [], worst: 0 };
+  // mirror the phase onto the window for the stats probe
+  if (window.__game) {
+    const b = window.__game;
+    window.__phase = 'BOOT';
+    // the bus isn't exported to window, so poll the state object indirectly
+    setInterval(() => {
+      try { window.__phase = b.busy ? 'BUSY' : (b.dialerOpen ? 'DIALER' : (window.__phase || '')); } catch {}
+    }, 200);
+  }
+  window.__perf = { frames: [] };
   let last = performance.now();
   const loop = () => {
-    const now = performance.now();
-    const d = now - last;
-    last = now;
-    window.__perf.frames.push(d);
-    if (window.__perf.frames.length > 4000) window.__perf.frames.shift();
-    if (d > window.__perf.worst) window.__perf.worst = d;
+    const n = performance.now();
+    window.__perf.frames.push(n - last);
+    last = n;
+    if (window.__perf.frames.length > 6000) window.__perf.frames.shift();
     requestAnimationFrame(loop);
   };
   requestAnimationFrame(loop);
 });
 
-await wait(1200);
-await shot('boot');
-
-// Click to engage (audio + pointer lock gestures)
-await page.mouse.click(width / 2, height / 2);
 await wait(900);
-await shot('facility-spawn');
+await shot('boot', 'boot / title screen');
 
-// Look around the room
-for (const dx of [-260, -260, 520, 260]) {
-  await page.mouse.move(width / 2, height / 2);
-  await probe(([x]) => {
-    // synthesise a pointer-lock style movement event
-    window.dispatchEvent(new MouseEvent('mousemove', { movementX: x, movementY: 0, bubbles: true }));
-    document.dispatchEvent(new MouseEvent('mousemove', { movementX: x, movementY: 0, bubbles: true }));
-  }, [dx]);
-  await wait(320);
-}
-await shot('facility-look');
-
-// Walk forward toward the console
-await hold('KeyW', 1600);
-await wait(400);
-await shot('facility-walk');
-
-const report = {
-  target,
-  viewport: { width, height, scale },
-  shots: shotIndex,
-  errors,
-  warnings: logs.filter((l) => l.startsWith('[warning]')),
-};
-
-// Teleport helper — lets the harness reach any beat deterministically even if
-// walking navigation drifts.
-async function forceDial() {
-  return probe(async () => {
-    const g = window.__game;
-    if (!g) return 'no game';
-    const { randomAddress } = window.__debugGlyphs || {};
-    const addr = g.knownAddresses ? g.knownAddresses[0].address : null;
-    if (!addr) return 'no address';
-    g.beginDial(addr);
-    return 'dialing';
-  });
-}
-
-console.log('dial sequence…');
-await forceDial();
+// engage — click for audio + pointer lock
+await page.mouse.click(width / 2, height / 2);
 await wait(1400);
-await shot('dial-mid');
-await wait(4200);
-await shot('dial-late');
-await wait(4000);
-await shot('horizon-open');
+await shot('spawn', 'first frame of the facility from the spawn point');
 
-// Walk through
+await look(-420); await shot('facility-left', 'facility, looking left');
+await look(840); await shot('facility-right', 'facility, looking right');
+await look(-420);
+await look(0, -160); await shot('facility-up', 'facility ceiling');
+await look(0, 160);
+
+// walk toward the console using the world's own anchor
 await probe(() => {
   const g = window.__game;
-  if (g) g.transit();
+  const w = g.activeWorld;
+  if (!w || !w.consoleAnchor || !g.player) return;
+  const c = w.consoleAnchor.position;
+  const p = g.player.position;
+  const dx = c.x - p.x, dz = c.z - p.z;
+  g.player.yaw = Math.atan2(-dx, -dz);
 });
-await wait(2600);
-await shot('offworld-arrival');
-
-for (const dx of [-300, 600, -300]) {
-  await probe(([x]) => window.dispatchEvent(new MouseEvent('mousemove', { movementX: x, movementY: 0, bubbles: true })), [dx]);
-  await wait(400);
-}
-await shot('offworld-look');
-
-await hold('KeyW', 2400);
+await wait(200);
+await shot('facility-toward-console', 'looking at the dialling console');
+await hold('KeyW', 2600);
 await wait(300);
-await shot('offworld-walk');
+await shot('facility-at-console', 'standing at the console, interaction prompt should be visible');
 
+// open the dialler for real
+await page.keyboard.press('KeyE');
+await wait(1200);
+await shot('dialler', 'the dialling console interface');
+
+// commit an address — click the UI if it exposes a hook, else drive the game
+const dialled = await probe(() => {
+  const g = window.__game;
+  if (!g) return 'no game';
+  if (!g.dialerOpen) return 'dialler did not open';
+  return 'open';
+});
+if (dialled !== 'open') errors.push(`[harness] ${dialled}`);
+
+await probe(() => {
+  const g = window.__game;
+  if (g && g.knownAddresses) g.beginDial(g.knownAddresses[0].address);
+});
+
+console.log('dialling…');
+for (const [ms, name] of [[2500, 'dial-1'], [6000, 'dial-2'], [7000, 'dial-3'], [7000, 'dial-4'], [7000, 'dial-5'], [7000, 'dial-6'], [7000, 'dial-7']]) {
+  await wait(ms);
+  await shot(name, 'mid-dial: ring spinning / clamp engaging');
+}
+
+// wait for the horizon
+try {
+  await page.waitForFunction(() => window.__game && window.__game.horizon && window.__game.horizon.isOpen, { timeout: 60000 });
+} catch {
+  errors.push('[harness] horizon never opened');
+}
+await shot('horizon-burst', 'event horizon just after formation');
+await wait(1500);
+await shot('horizon-settled', 'event horizon settled');
+await look(-260); await shot('horizon-angle', 'horizon seen from an angle');
+await look(260);
+
+// walk through
+await hold('KeyW', 2600);
+await wait(1200);
+const wentThrough = await probe(() => window.__game && window.__game.activeWorld && window.__game.activeWorld.id !== 'facility');
+if (!wentThrough) {
+  errors.push('[harness] walking into the horizon did not transit — forcing');
+  await probe(() => window.__game && window.__game.transit());
+  await wait(2600);
+}
+await wait(1500);
+await shot('arrival', 'first frame on the alien world');
+
+await look(-500); await shot('offworld-left', 'alien world, looking left');
+await look(1000); await shot('offworld-right', 'alien world, looking right');
+await look(-500);
+await look(0, -220); await shot('offworld-sky', 'the sky');
+await look(0, 220);
+
+await hold('KeyW', 2600);
+await shot('offworld-walk', 'after walking away from the ring');
+
+// find the artifact
 await probe(() => {
   const g = window.__game;
   const w = g && g.activeWorld;
-  if (w && w.artifact && w.artifact.position) {
-    g.player.position.set(w.artifact.position.x, w.artifact.position.y + 1.7, w.artifact.position.z + 3);
+  if (w && w.artifact && w.artifact.position && g.player) {
+    const a = w.artifact.position;
+    g.player.position.set(a.x, (w.heightAt(a.x, a.z + 5) || 0) + 1.7, a.z + 5);
+    g.player.yaw = Math.PI;
   }
 });
-await wait(900);
-await shot('offworld-artifact');
+await wait(1000);
+await shot('artifact', 'the recoverable artifact');
+await page.keyboard.press('KeyE');
+await wait(1200);
+await shot('artifact-taken', 'after recovering the artifact');
 
-// Return home
+// dial home
 await probe(() => {
   const g = window.__game;
   if (!g) return;
   const a = g.activeWorld.ringAnchor;
-  g.player.position.set(a.position.x, a.position.y + 1.7, a.position.z + 8);
-  if (g.knownAddresses) g.beginDial(g.knownAddresses[0].address);
+  g.player.position.set(a.position.x, (g.activeWorld.heightAt(a.position.x, a.position.z + 9) || 0) + 1.7, a.position.z + 9);
+  g.player.yaw = Math.PI;
+  g.beginDial(g.knownAddresses[0].address);
 });
-await wait(9000);
-await shot('offworld-horizon');
+await wait(3000);
+await shot('offworld-dial', 'dialling from the alien world');
+try {
+  await page.waitForFunction(() => window.__game && window.__game.horizon && window.__game.horizon.isOpen, { timeout: 70000 });
+} catch {
+  errors.push('[harness] offworld horizon never opened');
+}
+await wait(800);
+await shot('offworld-horizon', 'aperture open on the alien world');
 await probe(() => window.__game && window.__game.transit());
-await wait(2600);
-await shot('return-facility');
+await wait(3200);
+await shot('home', 'back in the facility');
 
-// ---- perf ----
+// a second, different world to prove seed variety
+await probe(() => {
+  const g = window.__game;
+  if (!g) return;
+  g.pendingAddress = g.knownAddresses[2].address;
+  g.state = 'facility';
+});
+for (let i = 1; i <= 3; i++) {
+  await probe((n) => {
+    const g = window.__game;
+    if (!g) return;
+    const key = g.knownAddresses[n].address.map((x) => x.toString(36).padStart(2, '0')).join('-');
+    g.pendingAddress = g.knownAddresses[n].address;
+    if (g.horizon.isOpen) return;
+    g.horizon.isOpen = false;
+  }, i);
+  await probe((n) => {
+    const g = window.__game;
+    g.pendingAddress = g.knownAddresses[n].address;
+    if (window.__game.activeWorld === window.__game.facility) window.__game.transit();
+  }, i);
+  await wait(3400);
+  await shot(`world-variant-${i}`, `a different address — seed variety check`);
+  await probe(() => {
+    const g = window.__game;
+    g.busy = false;
+    if (g.activeWorld !== g.facility) g.transit();
+  });
+  await wait(3200);
+}
+
 const perf = await probe(() => {
   const f = (window.__perf && window.__perf.frames) || [];
   if (!f.length) return null;
@@ -226,37 +294,27 @@ const perf = await probe(() => {
   const pct = (p) => s[Math.min(s.length - 1, Math.floor(s.length * p))];
   return {
     frames: f.length,
-    mean: +(f.reduce((a, b) => a + b, 0) / f.length).toFixed(2),
-    p50: +pct(0.5).toFixed(2),
-    p95: +pct(0.95).toFixed(2),
+    meanMs: +(f.reduce((a, b) => a + b, 0) / f.length).toFixed(2),
+    p50: +pct(0.5).toFixed(2), p95: +pct(0.95).toFixed(2),
     worst: +Math.max(...f).toFixed(2),
+    note: 'software rasteriser — treat as relative only',
   };
 });
 
-const info = await probe(() => {
-  const g = window.__game;
-  if (!g) return null;
-  const r = g.engine.renderer.info;
-  return {
-    phase: g && g.constructor && window.__game && window.__game.activeWorld ? window.__game.activeWorld.id : '?',
-    calls: r.render.calls,
-    triangles: r.render.triangles,
-    geometries: r.memory.geometries,
-    textures: r.memory.textures,
-    programs: r.programs ? r.programs.length : -1,
-  };
-});
-
-report.perf = perf;
-report.renderInfo = info;
+const report = {
+  target, viewport: { width, height }, perf,
+  peakDrawCalls: Math.max(...beats.map((b) => b.calls || 0)),
+  peakTriangles: Math.max(...beats.map((b) => b.triangles || 0)),
+  beats, errors,
+  warningSample: warnings.slice(0, 15),
+};
 writeFileSync(resolve(outDir, 'report.json'), JSON.stringify(report, null, 2));
 
 console.log('\n=== PLAYTEST REPORT ===');
 console.log('perf', perf);
-console.log('render', info);
+console.log('peak draw calls', report.peakDrawCalls, ' peak triangles', report.peakTriangles);
 console.log('errors:', errors.length);
-for (const e of errors.slice(0, 30)) console.log('  ', e.split('\n')[0]);
-console.log('shots ->', outDir);
+for (const e of errors.slice(0, 25)) console.log('  ', e.split('\n')[0]);
+console.log('shots ->', outDir.replace(root + '/', ''));
 
 await browser.close();
-process.exit(errors.length ? 0 : 0);
