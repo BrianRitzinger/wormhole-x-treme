@@ -87,10 +87,12 @@ export const ARCHETYPES = [
     key: 'glacial_shelf',
     title: 'Glacial Shelf',
     ambientAudio: 'wind',
-    exposure: 1.12,
-    sun: { color: 0xdff0ff, intensity: 2.8, elev: 0.24, size: 0.028, halo: 2.2 },
-    hemi: { sky: 0xd6eaff, ground: 0x2d4d6e, intensity: 1.0 },
-    fog: { color: 0xcbdfee, density: 0.0026 },
+    // Snow is near-total albedo, so this biome needs markedly less of
+    // everything than a dark world or the lower half of the frame clips white.
+    exposure: 0.86,
+    sun: { color: 0xdff0ff, intensity: 2.0, elev: 0.24, size: 0.028, halo: 1.5 },
+    hemi: { sky: 0x9fc4e8, ground: 0x2d4d6e, intensity: 0.5 },
+    fog: { color: 0xa8c4da, density: 0.0030 },
     sky: {
       zenith: 0x7ea9cf, horizon: 0xdceaf4, ground: 0xc3d6e3,
       cloudHi: 0xffffff, cloudLo: 0x9db3c4, cloud: 0.62, cloudScale: 1.0, cloudSpeed: 0.020,

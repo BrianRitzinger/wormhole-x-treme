@@ -5,8 +5,8 @@
   "scripts": {
     "build": "node tools/build.mjs",
     "dev": "node tools/build.mjs --dev --watch",
-    "serve": "node tools/serve.mjs",
-    "shot": "node tools/shoot.mjs"
+    "shot": "node tools/shoot.mjs",
+    "verify": "node tools/verify-selfcontained.mjs"
   },
   "repository": {
     "type": "git",

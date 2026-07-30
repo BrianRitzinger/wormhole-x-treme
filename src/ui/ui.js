@@ -243,7 +243,10 @@ const CSS = `
 .wx-toast.on .rule{width:min(74vw, calc(var(--u)*76));}
 .wx-toast .rule.b{margin:calc(var(--u)*.9) auto 0;}
 .wx-toast .t{font-size:calc(var(--u)*3.0); letter-spacing:.42em; text-indent:.42em;
-  color:#ffe6b4; text-shadow:0 0 calc(var(--u)*1.6) rgba(255,170,60,.7);}
+  /* The arrival title card lands on whatever sky the world has, including a
+     white snow field — keep a dark shadow under the amber glow. */
+  color:#ffe6b4; text-shadow:0 0 calc(var(--u)*1.6) rgba(255,170,60,.7),
+    0 calc(var(--u)*.1) calc(var(--u)*.5) rgba(0,0,0,.95);}
 .wx-toast .s{font-size:calc(var(--u)*1.1); letter-spacing:.42em; color:var(--dim); margin-top:calc(var(--u)*.5);}
 
 .wx-sub{position:absolute; left:0; right:0; bottom:16%; text-align:center; opacity:0;
@@ -262,7 +265,12 @@ const CSS = `
   background:linear-gradient(180deg,#2d3524,#151a11); border:1px solid var(--edge);
   box-shadow:inset 1px 1px 0 rgba(255,225,160,.2), 0 calc(var(--u)*.18) 0 rgba(0,0,0,.7);
   color:#ffe2a8;}
-.wx-prompt .t{font-size:calc(var(--u)*1.3); letter-spacing:.2em; color:#e8c98a;}
+/* The prompt floats over the world, so it has to survive a snow field as well
+   as a dark chamber: a soft dark plate behind it plus a hard shadow. */
+.wx-prompt .t{font-size:calc(var(--u)*1.3); letter-spacing:.2em; color:#ffe6b4;
+  padding:calc(var(--u)*.16) calc(var(--u)*.7);
+  background:rgba(6,9,13,.62); border:1px solid rgba(255,220,160,.16);
+  text-shadow:0 1px 2px rgba(0,0,0,.95), 0 0 calc(var(--u)*.7) rgba(0,0,0,.8);}
 
 .wx-ret{position:absolute; left:50%; top:50%; width:calc(var(--u)*2.2); height:calc(var(--u)*2.2);
   margin:calc(var(--u)*-1.1) 0 0 calc(var(--u)*-1.1); opacity:0; transition:opacity .25s;}
