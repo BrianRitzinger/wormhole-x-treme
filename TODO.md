@@ -1,11 +1,12 @@
 # Outstanding work
 
 Two items requested and not yet done. Details below are already-established
-findings — don't re-derive them.
+findings — don't re-derive them. (These were 2 and 3 of an original three; the
+first is finished and written up under **Done**.)
 
 ---
 
-## 2. Wormhole travel sequence  (new subsystem)
+## 1. Wormhole travel sequence  (new subsystem)
 
 **The missing beat.** Right now transit is a white flash and a fade — you
 never see the trip. The player's design, which is the right one:
@@ -29,17 +30,21 @@ either match the tunnel to it or lengthen the sound.
 
 ---
 
-## 3. Ring lighting in the facility
+## 2. Ring lighting in the facility
 
 Improved but still not there — the device is legible at room distance but
 does not dominate the space the way a hero prop should. The dais spot and a
 cool rim exist (`src/facility/facility.js`, search `daisSpot` / `ringRim`).
 
+Note before you turn anything up: `daisSpot` now rakes across a large flat
+transit deck that did not exist when it was aimed. Raising it lights the deck
+as much as the ring — see the grazing-angle trap below.
+
 ---
 
 # Done
 
-## 1. Raise the ring and ramp up to it  ✔
+## Raise the ring and ramp up to it  ✔  (was item 1)
 
 The device now presents a **deck** whose top face is the aperture's floor:
 `RING_DECK.sill` (0.80, ring-local) exported from `src/ring/ring.js`, with
@@ -74,9 +79,18 @@ handle — see `_motorStart/_motorStop` in `ring.js` and `_stopHorizonLoop` in
 from `player.feet` every update. External writes to `position` are silently
 reverted on the next frame. To move the player, set `feet`.
 
+**Flat surfaces near the ring flare at grazing angles.** Anything bright laid
+into the transit deck — a stencil decal, a hazard band, a light strip — is
+invisible from above and a solid blown-out bar when you look along the deck
+from the approach, which is the one angle the player actually walks. Two
+separate passes of deck dressing had to come back out for this: a band across
+the sill and chevrons at the ramp head both re-drew the arch silhouette in
+light. Mark the *flanks*, keep the walk-through clear, and judge it from the
+top of the main ramp, not from overhead.
+
 **The headless harness renders through SwiftShader at ~1 fps.**
 - Frame timings from it are meaningless. Judge cost by draw calls and
-  triangles (currently 71–93 calls, ~166k–248k tris).
+  triangles (currently 71–94 calls, ~166k–249k tris).
 - It cannot walk the player anywhere, so any navigation-dependent failure in
   `tools/shoot.mjs` is ambiguous. Use `tools/test-interaction.mjs`, which
   positions the player deterministically.
