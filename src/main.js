@@ -72,7 +72,10 @@ class Game {
     this.worlds.set('facility', this.facility);
 
     this.ring = new RingDevice({ rng: makeRNG('ring-device'), audio: this.audio });
-    this.horizon = new EventHorizon({ radius: this.ring.apertureRadius });
+    this.horizon = new EventHorizon({
+      radius: this.ring.apertureRadius,
+      height: this.ring.apertureHeight,
+    });
     this.ring.group.add(this.horizon.group);
 
     this.engine.onUpdate((dt, t) => this.update(dt, t));

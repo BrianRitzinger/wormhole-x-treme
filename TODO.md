@@ -1,40 +1,7 @@
 # Outstanding work
 
-Three items requested and not yet done. Details below are already-established
+Two items requested and not yet done. Details below are already-established
 findings — don't re-derive them.
-
----
-
-## 1. Raise the ring and ramp up to it  (ring + facility)
-
-**Symptom, in the player's words:** "it's more like an arch"; "you walk
-through the base."
-
-**Cause.** These are one problem, not two:
-
-| fact | value | where |
-|---|---|---|
-| aperture centre, ring-local | `RING_Y = 4.0` | `src/ring/ring.js` |
-| aperture radius | `APERTURE = 3.20` | `src/ring/ring.js` |
-| → aperture bottom, ring-local | **0.8** | derived |
-| cradle wraps the lower arc | y `0 .. ~2.9` local | `src/ring/ring.js` `_buildCradle()` |
-| dais deck height | `DAIS_Y = 2.2` | `src/facility/facility.js` |
-| ring anchor | `(0, DAIS_Y, RING_Z)`, `RING_Z = -16.4` | `src/facility/facility.js` |
-
-So the bottom ~2.1 m of the opening is filled by the cradle, and the sill sits
-0.8 m above the deck you walk on. That is why it reads as an arch and why you
-pass through structure rather than through the hole.
-
-**Fix.** Raise the ring so the full circle clears the deck, then bring a ramp
-or raised walkway up to the new sill so the player walks level through the
-opening.
-
-**Do not forget:** `world.heightAt(x, z)` and the dais colliders must move
-with the geometry, or the player walks through air or gets stopped by an
-invisible box. `heightAt` is analytic per-region — no raycasting.
-
-Verified already: nothing blocks the bore laterally. The only colliders near
-the aperture are at `|x| >= 2.4`, so the centre corridor is clear.
 
 ---
 
@@ -67,6 +34,29 @@ either match the tunnel to it or lengthen the sound.
 Improved but still not there — the device is legible at room distance but
 does not dominate the space the way a hero prop should. The dais spot and a
 cool rim exist (`src/facility/facility.js`, search `daisSpot` / `ringRim`).
+
+---
+
+# Done
+
+## 1. Raise the ring and ramp up to it  ✔
+
+The device now presents a **deck** whose top face is the aperture's floor:
+`RING_DECK.sill` (0.80, ring-local) exported from `src/ring/ring.js`, with
+`ringDeckHeight(x, z)` for worlds to fold into their own `heightAt`. The
+cradle was rebuilt around it — nothing it carries above the sill comes inside
+`r = 3.2`, so the bore is a clear 5.8 m walk-through. The facility raises the
+rear of the dais to `DAIS_Y + RING_DECK.sill` and ramps up to it; a planet
+gets the same threshold for free, because its terrain is generated from
+`heightAt`.
+
+Two things that are geometry, not choices, and will bite anyone who moves this:
+
+- The ring's lower arc hangs **1.42 m below the aperture's floor** (rim at
+  r 4.62 vs. bore at 3.2). A deck level with the sill therefore always buries
+  the bottom of the ring — that is the intended read, not a bug.
+- Clamps **3 and 6** hang 0.56 m below the same line, at any `RING_Y`. The
+  deck carries a machined pocket for each rather than clipping through them.
 
 ---
 

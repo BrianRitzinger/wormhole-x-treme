@@ -15,6 +15,7 @@ import { buildSky } from './sky.js';
 import { buildScatter } from './scatter.js';
 import { buildWeather } from './weather.js';
 import { buildLandmark, buildWater, buildShafts, buildArtifact } from './features.js';
+import { ringDeckHeight } from '../ring/ring.js';
 import { worldName, artifactName } from './naming.js';
 
 const PAD_FLAT = 15;    // fully level out to here
@@ -63,17 +64,11 @@ export function buildPlanet(addressString) {
   /** The exact function that generated every terrain vertex. Allocation-free. */
   function heightAt(x, z) {
     const d = Math.sqrt(x * x + z * z);
-    if (d <= PAD_FLAT) return padY;
+    if (d <= PAD_FLAT) return padY + deckAt(x, z);
     const t = smoothstep(PAD_FLAT, PAD_BLEND, d);
     if (t >= 1) return withRim(x, z);
     return padY + (withRim(x, z) - padY) * t;
   }
-
-  const shade = def.shade(noise);
-  const terrain = buildTerrain({
-    heightAt, shade, glowColor: def.glowColor, seed,
-    roughness: def.key === 'tidal_shelf' ? 0.62 : 0.94,
-  });
 
   // ---------------------------------------------------------------- sky/light
   const sky = buildSky(def, rng, seed);
@@ -98,6 +93,21 @@ export function buildPlanet(addressString) {
   // they step out of the ring.
   const facing = rng() * TAU;
   const fx = Math.sin(facing), fz = Math.cos(facing);
+
+  // The ring stands at the origin turned to `facing`, and presents its deck one
+  // sill-height above whatever it lands on. Folding that into heightAt() shapes
+  // the pad into a mound level with the aperture's floor with a walk-up out the
+  // front, so an off-world ring is the same clear circle the facility's is.
+  // Terrain is generated from heightAt, so the ground picks this up for free —
+  // which is why the mesh is built only now that `facing` is known.
+  const cf = Math.cos(-facing), sf = Math.sin(-facing);
+  const deckAt = (x, z) => ringDeckHeight(x * cf + z * sf, -x * sf + z * cf);
+
+  const shade = def.shade(noise);
+  const terrain = buildTerrain({
+    heightAt, shade, glowColor: def.glowColor, seed,
+    roughness: def.key === 'tidal_shelf' ? 0.62 : 0.94,
+  });
 
   const lmDist = rng.range(74, 108);
   const lmAngle = facing + rng.range(-0.34, 0.34);
@@ -178,7 +188,10 @@ export function buildPlanet(addressString) {
   const fog = new THREE.FogExp2(def.fog.color, def.fog.density);
   const background = new THREE.Color(def.sky.horizon);
 
-  const spawnPos = new THREE.Vector3(fx * 5.5, padY, fz * 5.5);
+  // 5.5 m out along the facing is still on the ring's approach, so take the
+  // deck into account rather than assuming the bare pad height.
+  const spawnPos = new THREE.Vector3(fx * 5.5, 0, fz * 5.5);
+  spawnPos.y = heightAt(spawnPos.x, spawnPos.z);
 
   const world = {
     id: String(addressString),

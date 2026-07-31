@@ -18,12 +18,18 @@
 //   band          3.16 .. 3.86, half-thickness 0.29, glyph pockets at r ≈ 3.48
 //   armature      3.74 .. 4.34 (flats) / 4.62 (corners), half-thickness 0.52
 //   clamp claws   travel r 4.72 -> 4.40, pads reaching down to r 3.61
-//   cradle        y 0 .. ~2.9, wrapping the lower arc
+//   cradle deck   top face at y 0.80 — flush with the bottom of the aperture
+//
+// That last line is the whole reason the device reads as a ring rather than an
+// arch: the deck the cradle presents is level with the aperture's lower tangent,
+// so a world that brings its floor up to `RING_DECK.sill` lets the player walk
+// through the entire circle. Everything the cradle carries above that height is
+// outboard of the bore.
 
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { bus } from '../core/bus.js';
-import { clamp, lerp, damp, TAU, makeRNG } from '../core/rng.js';
+import { clamp, lerp, damp, smoothstep, TAU, makeRNG } from '../core/rng.js';
 import { GLYPHS, GLYPH_COUNT, drawGlyph, glyphAtlasCanvas, glyphUVRect } from '../core/glyphs.js';
 import { metalPanel, stripes, glowSprite, particleSprite } from '../core/textures.js';
 
@@ -58,6 +64,43 @@ const FACET_PHASE = CLAMP_A0 - CLAMP_STEP / 2; // corners land between clamps
 
 const CLAW_OUT = 4.72;       // retracted carrier radius
 const CLAW_IN = 4.40;        // seated carrier radius  (32 cm of travel)
+
+// --- the cradle deck -------------------------------------------------------
+const SILL = RING_Y - APERTURE;   // 0.80 — deck top, i.e. the aperture's floor
+const DECK_HX = 7.50;             // half width, clear of the clamp housings
+const DECK_Z0 = -2.40;
+const DECK_Z1 = 1.55;
+// Clamps 3 and 6 hang 0.56 m below the aperture's lower tangent. That is
+// geometry, not a choice — a deck level with the sill has to make room for
+// them, so it carries a machined pocket at each rather than clipping through.
+const POCKET_X0 = 2.90, POCKET_X1 = 5.95, POCKET_HZ = 1.35;
+
+/**
+ * The threshold the device presents to whatever world it stands in.
+ * `sill` is the deck height in ring-local space; the rest is the plate's
+ * footprint, so a world can cut its own floor to match.
+ */
+export const RING_DECK = {
+  sill: SILL,
+  hx: DECK_HX,
+  z0: DECK_Z0,
+  z1: DECK_Z1,
+  pocket: { x0: POCKET_X0, x1: POCKET_X1, hz: POCKET_HZ },
+};
+
+/**
+ * Walkable height of the deck at a ring-local (x, z), skirted so a world with
+ * no architecture of its own — a planet — can fold it straight into heightAt()
+ * and get a mound with an approach ramp out of it for free.
+ */
+export function ringDeckHeight(x, z) {
+  const fx = 1 - smoothstep(DECK_HX - 1.0, DECK_HX + 3.2, Math.abs(x));
+  const fz = z >= 0
+    ? 1 - smoothstep(DECK_Z1 - 0.4, DECK_Z1 + 6.0, z)      // long approach out front
+    : 1 - smoothstep(-DECK_Z0 - 0.4, -DECK_Z0 + 3.4, -z);
+  // stops a hair short of the sill so the plate still stands proud of the ground
+  return (SILL - 0.08) * fx * fz;
+}
 
 /** The seven clamps that engage, in firing order: converge on the crown. */
 const ENGAGE_ORDER = [1, 8, 2, 7, 3, 6, 0];
@@ -304,6 +347,10 @@ export class RingDevice {
     this.rng = rng || makeRNG('ring');
     this.audio = audio || null;
     this.apertureRadius = APERTURE;
+    /** aperture centre height in ring-local space — the horizon mounts here */
+    this.apertureHeight = RING_Y;
+    /** deck the device stands the player on, level with the aperture's floor */
+    this.deck = RING_DECK;
     /** playback rate multiplier — 1 is the cinematic 44 s dial */
     this.speedScale = 1;
 
@@ -735,27 +782,59 @@ export class RingDevice {
 
   // -------------------------------------------------------------------------
   // Cradle, machinery and cable runs — the human hardware bolted underneath
+  //
+  // The deck plate's top face is the aperture's floor. Nothing the cradle
+  // carries above it comes inside r = 3.2, so the bore is a clear walk-through
+  // from sill to crown; the mass that used to fill the bottom of the opening
+  // now lives under the plate, where it belongs.
   // -------------------------------------------------------------------------
   _buildCradle() {
     const S = [];
-    // main plinth, chamfered slab
-    S.push(box(9.4, 1.05, 3.40, 0, 0.52, 0));
-    S.push(box(8.6, 0.55, 2.90, 0, 1.30, 0));
-    S.push(box(7.4, 0.40, 2.30, 0, 1.72, 0));
-    // notched saddle that the ring drops into
+    const D = SILL;
+    const zc = (DECK_Z0 + DECK_Z1) / 2, zd = DECK_Z1 - DECK_Z0;
+    /** axis-aligned slab from corner to corner, in any order */
+    const slab = (x0, x1, z0, z1, y0, y1) => S.push(box(
+      Math.abs(x1 - x0), Math.abs(y1 - y0), Math.abs(z1 - z0),
+      (x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2,
+    ));
+
+    // --- deck plate, laid as bars so each lower side clamp keeps its pocket ---
+    slab(-POCKET_X0, POCKET_X0, DECK_Z0, DECK_Z1, 0, D);          // the threshold itself
     for (const xs of [1, -1]) {
-      S.push(box(2.30, 0.90, 2.10, xs * 2.55, 2.20, 0));
-      // buttress arms angled up to grip the armature at ~215 / 325 degrees
-      S.push(box(0.90, 2.60, 1.30, xs * 3.30, 2.55, 0, 0, 0, xs * 0.36));
-      S.push(box(1.10, 0.40, 1.60, xs * 3.86, 3.70, 0, 0, 0, xs * 0.36));
-      // stair-step ribs on the plinth ends
+      slab(xs * POCKET_X1, xs * DECK_HX, DECK_Z0, DECK_Z1, 0, D);
+      slab(xs * POCKET_X0, xs * POCKET_X1, POCKET_HZ, DECK_Z1, 0, D);
+      slab(xs * POCKET_X0, xs * POCKET_X1, DECK_Z0, -POCKET_HZ, 0, D);
+      slab(xs * POCKET_X0, xs * POCKET_X1, -POCKET_HZ, POCKET_HZ, 0, 0.14);   // pocket floor
+      // pocket walls, so the recess reads as machined rather than as a hole
+      slab(xs * POCKET_X0, xs * (POCKET_X0 + 0.16), -POCKET_HZ, POCKET_HZ, 0.14, D);
+      slab(xs * (POCKET_X1 - 0.16), xs * POCKET_X1, -POCKET_HZ, POCKET_HZ, 0.14, D);
+    }
+    // chamfered footing under the plate — on open ground this is all you see
+    S.push(box(DECK_HX * 2 + 0.55, 0.26, zd + 0.55, 0, 0.13, zc));
+
+    // --- flank buttresses: the only cradle mass above the sill ---------------
+    // They stand outboard of the clamp housings (r 5.9) and brace the armature
+    // at ~350 / 190 degrees, in the gap between two clamps.
+    const TH = -0.175;                                   // 10 deg below horizontal
+    const px = Math.cos(TH) * 5.05, py = RING_Y + Math.sin(TH) * 5.05;
+    const capY = D + 1.66;                               // top of the plinth cap
+    // strut running from the cap up to the pad — solved so it actually lands
+    const sdx = px - 6.55, sdy = py - capY;
+    const sLen = Math.hypot(sdx, sdy), sAng = Math.atan2(sdy, sdx);
+    for (const xs of [1, -1]) {
+      S.push(box(1.20, 1.55, 3.90, xs * 6.55, D + 0.78, zc));            // plinth
+      S.push(box(1.44, 0.22, 4.15, xs * 6.55, capY - 0.11, zc));         // cap plate
+      S.push(box(sLen + 0.45, 0.52, 1.15, xs * (6.55 + sdx / 2), capY + sdy / 2, zc, 0, 0, xs * sAng));
+      S.push(box(0.95, 1.35, 1.90, xs * px, py, zc, 0, 0, xs * TH));     // pad seated on the rim
+      // stair-step ribs down the outboard face, kept inside the plate
       for (let i = 0; i < 3; i++) {
-        S.push(box(0.24, 0.62, 2.6 - i * 0.5, xs * (4.5 - i * 0.28), 0.55 + i * 0.42, 0));
+        S.push(box(0.34, 0.30 + i * 0.22, 3.3 - i * 0.7, xs * (7.28 - i * 0.10), D + 0.15 + i * 0.11, zc));
       }
     }
-    // rear machine deck
-    S.push(box(6.2, 1.30, 1.50, 0, 0.65, -2.35));
-    S.push(box(2.4, 0.30, 1.20, 0, 1.42, -2.35));
+    // rear machine deck, now standing on the plate rather than filling the bore
+    for (const xs of [1, -1]) {
+      S.push(box(2.30, 0.70, 1.05, xs * 4.55, D + 0.35, DECK_Z0 + 0.62));
+    }
     const sg = mergeGeometries(S);
     for (const s of S) s.dispose();
     this._owned.push(sg);
@@ -764,17 +843,22 @@ export class RingDevice {
     this.group.add(cradle);
 
     // --- machinery: drive drums, gearbox, heat fins ---
+    // All of it lives outboard of |x| = 3.2 now. Looking through the aperture
+    // you see the far wall, not the back of the machine that opened it.
     const M = [];
+    const mz = DECK_Z0 + 0.62;
     for (const xs of [1, -1]) {
-      M.push(cyl(0.62, 0.62, 1.50, 16, xs * 2.1, 0.95, -2.35, 0, 0, Math.PI / 2));
-      M.push(cyl(0.68, 0.68, 0.14, 16, xs * 2.85, 0.95, -2.35, 0, 0, Math.PI / 2));
-      M.push(cyl(0.68, 0.68, 0.14, 16, xs * 1.35, 0.95, -2.35, 0, 0, Math.PI / 2));
-      M.push(cyl(0.34, 0.34, 0.9, 12, xs * 3.6, 1.55, -1.1, Math.PI / 2, 0, 0));
-      // heat fins
-      for (let i = 0; i < 6; i++) M.push(box(1.5, 0.34, 0.06, xs * 0.9, 1.75, -2.9 + i * 0.16));
+      M.push(cyl(0.58, 0.58, 1.40, 16, xs * 4.55, D + 1.02, mz, 0, 0, Math.PI / 2));   // drum
+      M.push(cyl(0.64, 0.64, 0.13, 16, xs * 5.25, D + 1.02, mz, 0, 0, Math.PI / 2));
+      M.push(cyl(0.64, 0.64, 0.13, 16, xs * 3.85, D + 1.02, mz, 0, 0, Math.PI / 2));
+      M.push(box(1.55, 0.85, 0.95, xs * 5.55, D + 1.05, DECK_Z1 - 0.75));              // gearbox
+      M.push(cyl(0.26, 0.26, 1.05, 12, xs * 5.55, D + 1.62, DECK_Z1 - 0.75, 0, 0, Math.PI / 2));
+      M.push(cyl(0.30, 0.30, 0.85, 12, xs * 6.62, D + 1.98, zc, Math.PI / 2, 0, 0));   // riser
+      // heat fins up the inboard face of the buttress plinth
+      for (let i = 0; i < 6; i++) {
+        M.push(box(0.06, 0.90, 1.30, xs * 5.94, D + 0.95, zc - 0.6 + i * 0.24));
+      }
     }
-    M.push(box(1.7, 0.9, 1.0, 0, 1.50, -1.5));   // gearbox
-    M.push(cyl(0.28, 0.28, 1.1, 12, 0, 2.2, -1.5, 0, 0, Math.PI / 2));
     const mg = mergeGeometries(M);
     for (const m of M) m.dispose();
     this._owned.push(mg);
@@ -782,30 +866,33 @@ export class RingDevice {
     machine.castShadow = true;
     this.group.add(machine);
 
-    // --- cable conduits drooping off the deck ---
+    // --- cable conduits sagging between the drums and the plate's rear ---
+    // They stay on top of the plate on purpose. A world brings its floor up to
+    // the sill, so anything that dives below the deck behind the ring surfaces
+    // straight back out of that floor.
     const tubes = [];
     const rng = this.rng;
     for (let i = 0; i < 7; i++) {
-      const x0 = -2.6 + i * 0.9;
-      const side = i % 2 === 0 ? 1 : -1;
+      const side = i < 4 ? -1 : 1;
+      const x0 = side * (3.9 + (i % 4) * 0.62);
       const pts = [
-        new THREE.Vector3(x0, 1.30 + rng() * 0.3, -2.9),
-        new THREE.Vector3(x0 * 1.15, 1.05 - rng() * 0.3, -3.9 - rng() * 0.4),
-        new THREE.Vector3(x0 * 1.4 + side * 1.2, 0.45, -5.1 - rng() * 0.8),
-        new THREE.Vector3(x0 * 1.6 + side * 2.6, 0.16, -6.4 - rng() * 1.2),
+        new THREE.Vector3(x0, D + 0.62 + rng() * 0.22, mz),
+        new THREE.Vector3(x0 * 1.06, D + 0.26 - rng() * 0.14, DECK_Z0 + 1.05),
+        new THREE.Vector3(x0 * 1.12, D + 0.40, DECK_Z0 + 0.55),
+        new THREE.Vector3(x0 * 1.15 + side * 0.35, D + 0.09, DECK_Z0 + 0.16),
       ];
       const curve = new THREE.CatmullRomCurve3(pts);
       tubes.push(new THREE.TubeGeometry(curve, 18, 0.075 + rng() * 0.05, 6, false));
     }
-    // a fat armoured trunk running out the front
-    tubes.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([
-      new THREE.Vector3(3.9, 0.9, 1.2), new THREE.Vector3(5.2, 0.55, 2.2),
-      new THREE.Vector3(6.4, 0.25, 3.9), new THREE.Vector3(7.0, 0.22, 6.0),
-    ]), 22, 0.19, 8, false));
-    tubes.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([
-      new THREE.Vector3(-3.9, 0.9, 1.2), new THREE.Vector3(-5.0, 0.6, 2.4),
-      new THREE.Vector3(-5.8, 0.24, 4.4), new THREE.Vector3(-6.2, 0.22, 6.4),
-    ]), 22, 0.16, 8, false));
+    // fat armoured trunks running out to the plate's front corners
+    for (const xs of [1, -1]) {
+      tubes.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([
+        new THREE.Vector3(xs * 6.62, D + 0.55, zc + 0.9),
+        new THREE.Vector3(xs * 6.95, D + 0.22, DECK_Z1 - 0.85),
+        new THREE.Vector3(xs * 7.15, D + 0.13, DECK_Z1 - 0.35),
+        new THREE.Vector3(xs * 7.28, D + 0.11, DECK_Z1 - 0.08),
+      ]), 22, xs > 0 ? 0.19 : 0.16, 8, false));
+    }
     const tg = mergeGeometries(tubes);
     for (const t of tubes) t.dispose();
     this._owned.push(tg);
@@ -813,12 +900,15 @@ export class RingDevice {
     conduit.castShadow = true;
     this.group.add(conduit);
 
-    // --- hazard banding on the plinth lip: this part is ours, and new ---
+    // --- hazard banding ---
+    // Deliberately no band across the sill: a line under the circle is exactly
+    // what made the device read as an arch. The lane is marked down its edges
+    // instead, so the walk-through stays visually open.
     const H = [
-      box(9.42, 0.26, 0.06, 0, 0.95, 1.73),
-      box(9.42, 0.26, 0.06, 0, 0.95, -1.73),
-      box(0.06, 0.26, 3.42, 4.71, 0.95, 0),
-      box(0.06, 0.26, 3.42, -4.71, 0.95, 0),
+      box(0.26, 0.03, zd - 0.7, POCKET_X0 - 0.15, D + 0.015, zc),
+      box(0.26, 0.03, zd - 0.7, -(POCKET_X0 - 0.15), D + 0.015, zc),
+      box(1.00, 0.05, 0.24, 6.55, capY + 0.02, DECK_Z1 - 0.30),
+      box(1.00, 0.05, 0.24, -6.55, capY + 0.02, DECK_Z1 - 0.30),
     ];
     const hg = mergeGeometries(H);
     for (const h of H) h.dispose();
@@ -827,10 +917,11 @@ export class RingDevice {
 
     // --- cool status strips, the counter-key light on the base ---
     const T = [
-      box(2.6, 0.05, 0.04, 2.2, 1.62, 1.16),
-      box(2.6, 0.05, 0.04, -2.2, 1.62, 1.16),
-      box(0.05, 0.5, 0.04, 3.55, 2.5, 1.0),
-      box(0.05, 0.5, 0.04, -3.55, 2.5, 1.0),
+      // inlaid either side of the walk-through, pointing at the aperture
+      box(0.07, 0.03, zd - 1.2, POCKET_X0 - 0.22, D + 0.015, zc),
+      box(0.07, 0.03, zd - 1.2, -(POCKET_X0 - 0.22), D + 0.015, zc),
+      box(0.05, 0.9, 0.04, 5.94, D + 1.30, DECK_Z1 - 0.5),
+      box(0.05, 0.9, 0.04, -5.94, D + 1.30, DECK_Z1 - 0.5),
     ];
     const tgm = mergeGeometries(T);
     for (const t of T) t.dispose();

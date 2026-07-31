@@ -18,6 +18,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { bus, Phase } from '../core/bus.js';
 import { makeRNG, clamp, lerp, smoothstep, TAU } from '../core/rng.js';
 import { glowSprite } from '../core/textures.js';
+import { RING_DECK } from '../ring/ring.js';
 import { makeMaterials, stencilUV } from './materials.js';
 
 // --- room metrics (metres) -------------------------------------------------
@@ -34,6 +35,22 @@ const RAMP_HX = 6;        // ramp half width
 const RAMP_A = Math.atan2(DAIS_Y, RAMP_Z - DAIS_Z);   // slope angle, ~13.7 deg
 
 const RING_Z = -16.4;
+
+// The transit deck. The ring's aperture floor sits `RING_DECK.sill` above
+// whatever the device stands on, so the rear of the dais is raised by exactly
+// that much and the walk ends level with the sill rather than at the bottom of
+// it. The device lays its own steel plate inside the opening; the concrete
+// stops a shadow gap short of it on every side.
+const DECK_GAP = 0.06;
+const PLAT_Y = DAIS_Y + RING_DECK.sill;             // 3.00
+const PLAT_HX = DAIS_HX;
+const PLAT_Z = RING_Z + RING_DECK.z1 + DECK_GAP;    // front edge of the platform
+const PLATE_X = RING_DECK.hx + DECK_GAP;            // opening for the ring's plate
+const PLATE_Z = RING_Z + RING_DECK.z0 - DECK_GAP;
+const TRAMP_Z = DAIS_Z;                             // transit ramp foot
+const TRAMP_HX = 3.9;
+const TRAMP_A = Math.atan2(PLAT_Y - DAIS_Y, TRAMP_Z - PLAT_Z);   // ~19 deg
+
 const CONSOLE_POS = [3.6, 0, -1.4];
 const SPAWN_POS = [0, 0, 18.0];
 
@@ -172,6 +189,12 @@ export function buildFacility({ rng } = {}) {
   }
   // dais shadow-gap underglow + console readout
   for (let x = -8; x <= 8; x += 2.5) emit(x, 0.35, DAIS_Z - 0.1, 4.0, 0.26, COOL);
+  // the transit deck's own shadow gap, tracing the ring's plate and its lip
+  for (let z = PLATE_Z; z <= PLAT_Z; z += 1.4) {
+    emit(PLATE_X, PLAT_Y - 0.2, z, 3.0, 0.15, COOL);
+    emit(-PLATE_X, PLAT_Y - 0.2, z, 3.0, 0.15, COOL);
+  }
+  for (let x = -8; x <= 8; x += 2.6) emit(x, DAIS_Y + 0.14, PLAT_Z + 0.1, 3.2, 0.14, COOL);
   emit(CONSOLE_POS[0], 1.35, CONSOLE_POS[2] + 0.3, 3.2, 0.55, [1.0, 0.72, 0.25]);
   // blast door frame strips
   emit(-DOOR_HW - 0.4, 5, HZ - 0.6, 6.0, 0.30, COOL);
@@ -380,6 +403,66 @@ export function buildFacility({ rng } = {}) {
       collider(sx * RAMP_HX, 0, DAIS_Z, sx * (RAMP_HX + 0.55), 3.0, RAMP_Z);
     }
   }
+  // -------------------------------------------------------------------------
+  // 2c-ii. Transit deck — the raised platform that meets the aperture sill
+  // -------------------------------------------------------------------------
+  {
+    const rise = PLAT_Y - DAIS_Y;
+    // slab behind the ring's plate, and a strip down each flank of it
+    const backD = PLATE_Z + HZ, backCz = (-HZ + PLATE_Z) / 2;
+    B.concrete.add(boxSeg(PLAT_HX * 2, rise, backD, 18, 2, 6, 0, DAIS_Y + rise / 2, backCz));
+    B.tread.add(box(PLAT_HX * 2 - 0.02, 0.12, backD - 0.02, 0, PLAT_Y - 0.055, backCz));
+    const sideD = PLAT_Z - PLATE_Z, sideCz = (PLAT_Z + PLATE_Z) / 2;
+    const sideW = PLAT_HX - PLATE_X, sideCx = (PLAT_HX + PLATE_X) / 2;
+    for (const sx of [-1, 1]) {
+      B.concrete.add(boxSeg(sideW, rise, sideD, 3, 2, 6, sx * sideCx, DAIS_Y + rise / 2, sideCz));
+      B.tread.add(box(sideW - 0.02, 0.12, sideD, sx * sideCx, PLAT_Y - 0.055, sideCz));
+      // shadow-gap underglow tracing the plate, the same trick as the dais base
+      B.cool.add(box(0.05, 0.06, sideD - 0.2, sx * PLATE_X, PLAT_Y - 0.16, sideCz));
+    }
+    B.cool.add(box(PLATE_X * 2, 0.06, 0.05, 0, PLAT_Y - 0.16, PLATE_Z));
+
+    // exposed front edge either side of the ramp: nosing, kerb, toe light
+    const eW = PLAT_HX - TRAMP_HX, eCx = (PLAT_HX + TRAMP_HX) / 2;
+    for (const sx of [-1, 1]) {
+      B.alloy.add(box(eW, 0.1, 0.2, sx * eCx, PLAT_Y - 0.02, PLAT_Z + 0.04));
+      // A low kerb, not a standing fin: the dais spot rakes straight across
+      // this edge and anything taller blooms into a bar of solid amber.
+      B.hazard.add(box(eW - 0.16, 0.16, 0.1, sx * eCx, PLAT_Y + 0.08, PLAT_Z + 0.06));
+      // stanchion + rail so the drop off the front edge reads before you take it
+      for (let i = 0; i < 3; i++) {
+        const x = sx * (TRAMP_HX + 0.55 + i * 2.1);
+        B.alloy.add(cyl(0.05, 0.05, 1.05, 6, x, PLAT_Y + 0.52, PLAT_Z - 0.1));
+      }
+      B.alloy.add(place(new THREE.CylinderGeometry(0.055, 0.055, eW - 0.3, 6),
+        sx * eCx, PLAT_Y + 1.05, PLAT_Z - 0.1, 0, 0, Math.PI / 2));
+    }
+
+    // the ramp itself, built the same way as the main one
+    const cosB = Math.cos(TRAMP_A), sinB = Math.sin(TRAMP_A);
+    const trampLen = Math.hypot(TRAMP_Z - PLAT_Z, rise);
+    const onTramp = (x, t, h) => [
+      x,
+      DAIS_Y + t * rise + h * cosB,
+      lerp(TRAMP_Z, PLAT_Z, t) + h * sinB,
+    ];
+    const tLen = trampLen - 0.3;
+    {
+      const [bx, by, bz] = onTramp(0, 0.5, -0.6);
+      B.concrete.add(box(TRAMP_HX * 2 + 0.7, 1.2, tLen, bx, by, bz, TRAMP_A));
+      const [dx2, dy2, dz2] = onTramp(0, 0.5, 0.03);
+      B.tread.add(plane(TRAMP_HX * 2, tLen, 16, 8, dx2, dy2, dz2, TRAMP_A - Math.PI / 2));
+      for (const sx of [-1, 1]) {
+        const [kx, ky, kz] = onTramp(sx * (TRAMP_HX + 0.22), 0.5, 0.30);
+        B.hazard.add(box(0.44, 0.60, tLen, kx, ky, kz, TRAMP_A));
+        const [ax, ay, az] = onTramp(sx * (TRAMP_HX + 0.22), 0.5, 0.63);
+        B.alloy.add(box(0.54, 0.1, tLen, ax, ay, az, TRAMP_A));
+        const [ex, ey, ez] = onTramp(sx * (TRAMP_HX + 0.46), 0.5, 0.15);
+        B.cool.add(box(0.035, 0.05, tLen - 0.5, ex, ey, ez, TRAMP_A));
+      }
+    }
+  }
+
   // dais front face is a wall either side of the ramp
   for (const sx of [-1, 1]) {
     collider(sx * RAMP_HX, 0, DAIS_Z - 0.4, sx * (DAIS_HX + 0.25), DAIS_Y - 0.05, DAIS_Z);
@@ -604,8 +687,11 @@ export function buildFacility({ rng } = {}) {
         }
         return a;
       })(),
-      new THREE.Vector3(3.2, DAIS_Y + 0.12, -13.6),
-      new THREE.Vector3(2.6, DAIS_Y + 0.12, -15.0),
+      new THREE.Vector3(3.4, DAIS_Y + 0.12, -12.9),
+      // up the transit ramp and onto the raised deck
+      new THREE.Vector3(3.55, DAIS_Y + 0.5, -13.9),
+      new THREE.Vector3(3.7, PLAT_Y + 0.12, -15.1),
+      new THREE.Vector3(4.6, PLAT_Y + 0.12, -16.2),
     ]);
     B.rubber.add(new THREE.TubeGeometry(curve, 60, 0.095, 6, false));
     for (const sx of [-1, 1]) {
@@ -614,8 +700,8 @@ export function buildFacility({ rng } = {}) {
         new THREE.Vector3(sx * 12.5, 0.12, -17.2),
         new THREE.Vector3(sx * 10.5, 0.12, -15.5),
         new THREE.Vector3(sx * 9.6, 0.9, -15.0),
-        new THREE.Vector3(sx * 9.0, DAIS_Y + 0.1, -15.2),
-        new THREE.Vector3(sx * 6.0, DAIS_Y + 0.1, -16.0),
+        new THREE.Vector3(sx * 9.3, PLAT_Y + 0.1, -15.4),
+        new THREE.Vector3(sx * 8.2, PLAT_Y + 0.1, -16.4),
       ]);
       B.rubber.add(new THREE.TubeGeometry(c2, 44, 0.075, 6, false));
     }
@@ -707,11 +793,12 @@ export function buildFacility({ rng } = {}) {
     for (const [tx, tz] of [[-13, 2], [13, 2], [-13, -8], [13, -8], [-12, 16], [12, 16]]) {
       B.decal.addRaw(decalQuad(14, tx, FY, tz, 0.9, 0.9, FLAT));
     }
-    // dais deck markings
-    B.decal.addRaw(decalQuad(15, 0, DAIS_Y + FY, -13.2, 7.0, 1.0, FLAT));
+    // Transit deck markings, kept to the flanks. Anything painted across the
+    // walk-through reads at a grazing angle as a bright bar under the circle —
+    // which is the arch silhouette we just spent this work removing.
     for (const sx of [-1, 1]) {
       for (let i = 0; i < 3; i++) {
-        B.decal.addRaw(decalQuad(13, sx * 7.6, DAIS_Y + FY, -14.5 - i * 2.0, 1.6, 2.0, FLAT));
+        B.decal.addRaw(decalQuad(13, sx * 8.25, PLAT_Y + FY, -15.6 - i * 2.0, 1.2, 2.0, FLAT));
       }
     }
 
@@ -1121,7 +1208,7 @@ export function buildFacility({ rng } = {}) {
   // Cool rim from behind and below the dais. Pure separation light: it throws
   // an edge on the ring's silhouette so it lifts off the back wall.
   const ringRim = new THREE.SpotLight(0x7fb0ff, 130, 26, 0.95, 0.7, 1.5);
-  ringRim.position.set(0, DAIS_Y + 1.0, RING_Z - 5.2);
+  ringRim.position.set(0, PLAT_Y + 0.9, RING_Z - 5.2);
   ringRim.target.position.set(0, DAIS_Y + 4.2, RING_Z);
   lights.push(ringRim, ringRim.target);
 
@@ -1163,9 +1250,12 @@ export function buildFacility({ rng } = {}) {
   for (const z of [GAL_Z0 + 1.5, (GAL_Z0 + GAL_Z1) / 2, GAL_Z1 - 1.5]) {
     collider(HX - 1.1, 0, z - 0.35, HX - 0.4, 4.6, z + 0.35);
   }
-  // ring pylon feet on the dais (kept narrow so the aperture stays walkable)
-  collider(2.4, DAIS_Y, RING_Z - 0.8, 3.7, DAIS_Y + 3.4, RING_Z + 0.8);
-  collider(-3.7, DAIS_Y, RING_Z - 0.8, -2.4, DAIS_Y + 3.4, RING_Z + 0.8);
+  // The cradle's flank hardware — clamp pockets, buttresses, drive machinery —
+  // all of which lives outboard of the bore. Nothing inside |x| = 2.9, so the
+  // aperture is a clear 5.8 m walk-through.
+  for (const sx of [-1, 1]) {
+    collider(sx * 2.9, PLAT_Y, RING_Z + RING_DECK.z0, sx * PLATE_X, PLAT_Y + 2.9, RING_Z + RING_DECK.z1);
+  }
 
   // =========================================================================
   // 8. World record
@@ -1192,7 +1282,13 @@ export function buildFacility({ rng } = {}) {
 
   function heightAt(x, z) {
     if (x > -DAIS_HX && x < DAIS_HX) {
-      if (z <= DAIS_Z) return DAIS_Y;
+      if (z <= DAIS_Z) {
+        if (z <= PLAT_Z) return PLAT_Y;                       // transit deck
+        if (x > -TRAMP_HX && x < TRAMP_HX) {                  // ramp onto it
+          return DAIS_Y + (PLAT_Y - DAIS_Y) * ((TRAMP_Z - z) / (TRAMP_Z - PLAT_Z));
+        }
+        return DAIS_Y;
+      }
       if (z < RAMP_Z && x > -RAMP_HX && x < RAMP_HX) {
         return DAIS_Y * ((RAMP_Z - z) / (RAMP_Z - DAIS_Z));
       }

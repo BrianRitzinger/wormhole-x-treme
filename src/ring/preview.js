@@ -12,7 +12,7 @@ import { startPreview } from '../core/preview.js';
 import { makeRNG } from '../core/rng.js';
 import { randomAddress, ORIGIN_GLYPH } from '../core/glyphs.js';
 import { concrete } from '../core/textures.js';
-import { RingDevice } from './ring.js';
+import { RingDevice, ringDeckHeight } from './ring.js';
 
 startPreview({
   distance: 17,
@@ -28,17 +28,25 @@ startPreview({
     const ring = new RingDevice({ rng: makeRNG('ring'), audio: null });
     scene.add(ring.group);
 
-    // --- floor: rough cast concrete so the ring has something to sit on ---
+    // --- floor: rough cast concrete, shaped by the device's own deck curve so
+    //     this preview shows what a world sees when it folds `ringDeckHeight`
+    //     into its terrain — a mound level with the sill and a walk-up out front.
     const cc = concrete({ size: 256, seed: 12, base: [78, 78, 74] });
     for (const t of [cc.map, cc.normalMap, cc.roughnessMap]) t.repeat.set(9, 9);
+    const fg = new THREE.PlaneGeometry(80, 80, 200, 200);
+    fg.rotateX(-Math.PI / 2);
+    {
+      const p = fg.attributes.position;
+      for (let i = 0; i < p.count; i++) p.setY(i, ringDeckHeight(p.getX(i), p.getZ(i)));
+      fg.computeVertexNormals();
+    }
     const floor = new THREE.Mesh(
-      new THREE.PlaneGeometry(80, 80),
+      fg,
       new THREE.MeshStandardMaterial({
         color: 0x5a5f66, map: cc.map, normalMap: cc.normalMap,
         roughnessMap: cc.roughnessMap, roughness: 1, metalness: 0.05,
       })
     );
-    floor.rotation.x = -Math.PI / 2;
     floor.receiveShadow = true;
     scene.add(floor);
 

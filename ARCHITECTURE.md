@@ -91,6 +91,10 @@ export class RingDevice {
   group: THREE.Object3D             // caller parents this into the world
   /** radius of the inner aperture, metres */
   apertureRadius: number
+  /** aperture centre height in ring-local space — mount the horizon here */
+  apertureHeight: number
+  /** the threshold the device presents to its world — see RING_DECK below */
+  deck: typeof RING_DECK
   /** world-space plane the event horizon fills */
   getAperture(): { center: THREE.Vector3, normal: THREE.Vector3, radius: number, quaternion: THREE.Quaternion }
   /** Begin dialling. Returns a promise resolving true if the address locked. */
@@ -102,6 +106,20 @@ export class RingDevice {
   dispose(): void
 }
 ```
+
+The device also publishes the deck it stands the player on, so the aperture is
+walked through rather than climbed over:
+
+```js
+/** ring-local: `sill` is the deck height, i.e. the floor of the aperture */
+export const RING_DECK = { sill, hx, z0, z1, pocket }
+/** deck height at a ring-local (x, z), skirted for use inside a heightAt() */
+export function ringDeckHeight(x, z): number
+```
+
+A world must bring its floor up to `anchor.y + RING_DECK.sill` at the ring —
+the facility builds a raised transit deck and a ramp; a planet folds
+`ringDeckHeight` into its own `heightAt`, which shapes the terrain to match.
 
 Emits on the bus:
 - `ring:spinstart` `{ index }`
