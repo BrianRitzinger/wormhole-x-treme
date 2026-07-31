@@ -90,6 +90,27 @@ try {
 } catch { /* recorded below */ }
 t('the dial completes and the horizon opens', horizonOpen, '');
 
+// The horizon announces itself on the bus; nothing used to be listening, so
+// the wormhole formed in total silence.
+// `horizon:open` lands at the end of the formation sequence, well after
+// isOpen flips, so wait for the event rather than guessing a delay.
+let humStarted = false;
+try {
+  await page.waitForFunction(() => !!window.__game._horizonLoop, { timeout: 90000 });
+  humStarted = true;
+} catch { /* reported in the row below */ }
+const hzAudio = await page.evaluate(() => {
+  const a = window.__game.audio;
+  const live = [...(a._active || [])].filter((h) => !h.stopped);
+  return {
+    loopLive: live.filter((h) => h.name === 'horizon_loop').length,
+    handleKept: !!window.__game._horizonLoop,
+    names: live.map((h) => h.name),
+  };
+});
+t('the horizon makes a sound and its hum is held by a stoppable handle',
+  humStarted && hzAudio.loopLive >= 1 && hzAudio.handleKept, JSON.stringify(hzAudio));
+
 // --- 5. the walk-through test itself ---------------------------------------
 // Sustained WASD locomotion can't be simulated at ~1fps, so exercise the
 // crossing predicate directly at the eye height a walking player actually has.

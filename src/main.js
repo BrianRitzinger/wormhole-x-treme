@@ -112,6 +112,22 @@ class Game {
     bus.on('ui:dial', ({ address }) => this.beginDial(address));
     bus.on('ui:dialcancel', () => this.closeDialer());
 
+    // The horizon announces itself on the bus but plays nothing — wire its
+    // beats to the synthesised voices. The pool's hum is sustained, so keep
+    // the handle: anything started through `audio:play` can never be stopped.
+    bus.on('horizon:burst', () => {
+      this.audio.play('horizon_burst');
+      this.engine.flash(0.85, 0x9fd8ff, 2.2);
+    });
+    bus.on('horizon:open', () => {
+      this._stopHorizonLoop(0.05);
+      this._horizonLoop = this.audio.play('horizon_loop');
+    });
+    bus.on('horizon:close', () => {
+      this._stopHorizonLoop();
+      this.audio.play('horizon_close');
+    });
+
     bus.on('ring:chevronlock', ({ index, ok }) => {
       this.ui.subtitle(ok ? `SYMBOL ${index + 1} ENCODED` : 'SYMBOL REJECTED', 1600);
     });
@@ -125,6 +141,12 @@ class Game {
   }
 
   // -------------------------------------------------------------------------
+
+  _stopHorizonLoop(fade = 0.4) {
+    const h = this._horizonLoop;
+    this._horizonLoop = null;
+    if (h && h.stop) { try { h.stop(fade); } catch (e) { /* already gone */ } }
+  }
 
   openDialer(returning = false) {
     if (this.dialerOpen || this.busy) return;
