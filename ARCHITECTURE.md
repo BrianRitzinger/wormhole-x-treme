@@ -161,6 +161,45 @@ the room, and a violent outward burst on formation that recedes back into the
 plane. Should be legible as "a surface of standing liquid held vertically".
 Must look right from both sides and edge-on (thin disc).
 
+### `src/tunnel/tunnel.js` — the wormhole travel sequence (agent: TUNNEL)
+
+```js
+export const TUNNEL_DURATION: number   // seconds of flight, pinned to the sound
+export class WormholeTunnel {
+  constructor({ seed }?)
+  scene: THREE.Scene                   // its own — NOT parented into a world
+  camera: THREE.PerspectiveCamera      // its own, flies the centreline
+  active: boolean
+  /** re-derive the flight from an address; same destination, same trip */
+  reseed(key: string): void
+  /** fly it; resolves when the flight is over, last frame left standing */
+  start(key?: string): Promise<void>
+  stop(): void
+  get progress(): number               // 0..1
+  /** step to a normalised point by re-integrating — for previews/tests */
+  seek(p: number): void
+  update(dt: number, aspect?: number): void
+  dispose(): void
+}
+```
+
+Unlike every other visual module this one does **not** hand back a `group` to
+parent into a world. It owns a scene and a camera, and the caller points
+`engine.renderPass.scene/.camera` at them for the duration and restores them
+after — see `Game._flyTunnel()`. That keeps the world, the ring and the player
+controller entirely out of it; nothing is torn down to make the trip happen.
+
+Design notes: a tube down −Z whose far end drifts on two out-of-phase
+sinusoids per axis, so it snakes in three dimensions rather than wobbling in
+one plane. The bend is applied in the vertex shader and mirrored in JS from
+the same constants (`CURVE`) so the camera can bank into the curve the
+vertices took — if those two ever disagree the camera flies through the wall,
+and a still frame will not show it. Displacement is subtracted back to zero at
+the eye so the mouth stays centred and only the far end drifts. Three
+additive shells: a wall plus two counter-rotating noise shells at different
+radii. Texture scrolls *toward* the camera — that, not the geometry, is what
+reads as forward motion.
+
 ### `src/facility/facility.js` — underground base (agent: FACILITY)
 
 ```js
@@ -264,7 +303,7 @@ the 7 entry slots filling as symbols are chosen. All CSS inline in the module
 
 | event | payload | emitted by |
 |---|---|---|
-| `phase` | `{phase, prev}` | core |
+| `phase` | `{phase, prev}` | core — `BOOT IDLE DIALING OPEN TRANSIT TUNNEL OFFWORLD SHUTDOWN` |
 | `ui:dial` | `{address}` | ui |
 | `ring:spinstart` | `{index}` | ring |
 | `ring:chevronlock` | `{index, glyph, ok}` | ring |

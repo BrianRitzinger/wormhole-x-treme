@@ -209,9 +209,29 @@ await wait(1200);
 const wentThrough = await probe(() => window.__game && window.__game.activeWorld && window.__game.activeWorld.id !== 'facility');
 if (!wentThrough) {
   errors.push('[harness] walking into the horizon did not transit — forcing');
-  await probe(() => window.__game && window.__game.transit());
-  await wait(2600);
+  // Deliberately NOT returning the promise: page.evaluate awaits a returned
+  // promise, which would block here until the whole transit had finished and
+  // make the flight impossible to photograph.
+  await probe(() => { window.__game.transit(); });
 }
+
+// The trip itself. The flight is 2.9 s of scaled time but advances one
+// clamped 0.05 s step per frame, so under SwiftShader it spans tens of
+// seconds of wall clock — plenty of frames to catch, and worth catching:
+// it is the one beat the player cannot pause and look at.
+// transit() is async and fades out and builds the destination world before
+// the flight starts, so poll for the flight rather than sampling right after
+// the call — the tunnel is not active yet at that point.
+await page.waitForFunction(() => window.__game && window.__game.tunnel.active, { timeout: 120000 })
+  .catch(() => errors.push('[harness] the tunnel never started'));
+for (let i = 0; i < 4; i++) {
+  if (!(await probe(() => window.__game.tunnel.active))) break;
+  await shot(`tunnel-${i + 1}`, 'inside the wormhole');
+  await wait(900);
+}
+await page.waitForFunction(() => window.__game && !window.__game.busy, { timeout: 90000 }).catch(
+  () => errors.push('[harness] transit never finished')
+);
 await wait(1500);
 await shot('arrival', 'first frame on the alien world');
 

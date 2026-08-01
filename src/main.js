@@ -15,6 +15,7 @@ import { buildPlanet } from './planet/planet.js';
 import { RingDevice } from './ring/ring.js';
 import { EventHorizon } from './horizon/horizon.js';
 import { Player } from './player/player.js';
+import { WormholeTunnel } from './tunnel/tunnel.js';
 import { AudioEngine } from './audio/audio.js';
 import { UI } from './ui/ui.js';
 
@@ -42,6 +43,7 @@ class Game {
     this.activeWorld = null;
     this.ring = null;
     this.horizon = null;
+    this.tunnel = new WormholeTunnel();
     /** blocks input-driven transitions while a scripted sequence runs */
     this.busy = false;
     this.dialerOpen = false;
@@ -237,15 +239,19 @@ class Game {
     clearTimeout(this._collapseTimer);
     setPhase(Phase.TRANSIT);
     this.player.setFrozen(true);
-    this.audio.play('transit');
+    // The `transit` cue is NOT started here: its beats are timed against the
+    // flight, and the fade-out plus a first-visit planet build sit in between.
+    // _flyTunnel starts it at the moment the flight does.
     this.engine.flash(1.0, 0xdff2ff, 1.1);
 
-    await this._fadeTo(1, 260);
+    await this._fadeTo(1, 200);
 
     const goingOut = state.location === 'facility';
+    const key = goingOut
+      ? addressToString(this.pendingAddress || HOME_ADDRESS)
+      : addressToString(HOME_ADDRESS);
     let target;
     if (goingOut) {
-      const key = addressToString(this.pendingAddress || HOME_ADDRESS);
       if (!this.worlds.has(key)) {
         try {
           this.worlds.set(key, buildPlanet(key));
@@ -262,9 +268,13 @@ class Game {
       state.location = 'facility';
     }
 
+    // The trip. Destination built first, on purpose — planet generation is
+    // synchronous and would stall the flight mid-tunnel.
+    await this._flyTunnel(key);
+
     await this.enterWorld(target, { fromTransit: true });
-    await wait(260);
-    await this._fadeTo(0, 320);
+    await wait(200);
+    await this._fadeTo(0, 380);
 
     this.player.setFrozen(false);
     this.player.lock();
@@ -285,6 +295,50 @@ class Game {
           ? 'Sample secured. Dial another address when ready.'
           : 'Use the dialling console.'
       );
+    }
+  }
+
+  /**
+   * Fly the wormhole. The tunnel keeps its own scene and camera, so this
+   * points the composer at them for the duration and leaves the world, the
+   * player controller and the ring completely alone. Screen must already be
+   * black on the way in — the tunnel fades up from the whiteout itself.
+   */
+  async _flyTunnel(key) {
+    const pass = this.engine.renderPass;
+    const prevScene = pass.scene;
+    const prevCamera = pass.camera;
+    const grade = this.engine.grade.uniforms;
+    const prevAberration = grade.uAberration.value;
+    const prevVignette = grade.uVignette.value;
+
+    setPhase(Phase.TUNNEL);
+    this.ui.setHudVisible?.(false);
+    pass.scene = this.tunnel.scene;
+    pass.camera = this.tunnel.camera;
+    // Lean on the grade the tunnel is being viewed through: more fringing and
+    // a harder vignette for the trip only.
+    grade.uAberration.value = prevAberration * 4.5;
+    grade.uVignette.value = prevVignette * 1.15;
+
+    try {
+      this.audio.play('transit');
+      const flight = this.tunnel.start(key);
+      await this._fadeTo(0, 220);
+      await flight;
+      this.engine.flash(0.95, 0xe8f6ff, 1.8);
+      await this._fadeTo(1, 150);
+    } catch (e) {
+      console.error('[transit] tunnel failed', e);
+      this.engine.fade = 1;
+    } finally {
+      this.tunnel.stop();
+      pass.scene = prevScene;
+      pass.camera = prevCamera;
+      grade.uAberration.value = prevAberration;
+      grade.uVignette.value = prevVignette;
+      this.ui.setHudVisible?.(true);
+      setPhase(Phase.TRANSIT);
     }
   }
 
@@ -375,6 +429,7 @@ class Game {
     }
     this.ring.update(dt, t);
     this.horizon.update(dt, t);
+    if (this.tunnel.active) this.tunnel.update(dt, this.engine.camera.aspect);
     if (this.ui.update) this.ui.update(dt, t);
 
     if (this.horizon.isOpen && !this.busy && performance.now() > this.reentryUntil) {

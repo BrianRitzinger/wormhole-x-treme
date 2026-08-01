@@ -1,36 +1,12 @@
 # Outstanding work
 
-Two items requested and not yet done. Details below are already-established
-findings — don't re-derive them. (These were 2 and 3 of an original three; the
-first is finished and written up under **Done**.)
+One item requested and not yet done. Details below are already-established
+findings — don't re-derive them. (This was 3 of an original three; the other
+two are finished and written up under **Done**.)
 
 ---
 
-## 1. Wormhole travel sequence  (new subsystem)
-
-**The missing beat.** Right now transit is a white flash and a fade — you
-never see the trip. The player's design, which is the right one:
-
-- A tube running down −Z whose far end drifts on **two out-of-phase
-  sinusoids** so the tunnel snakes rather than wobbling on one axis.
-- Texture scrolling **toward** the camera to read as forward motion.
-- Camera banking into the curve.
-- For the volumetric wispiness in the reference image: layer **two
-  counter-rotating noise shells at different radii**. One scrolling texture
-  reads as flat and cheap.
-
-**Where it goes.** `Game.transit()` in `src/main.js` — between the fade-out
-and `enterWorld()`. That is already a clean seam; add a phase to `Phase` in
-`src/core/bus.js` rather than special-casing inside `transit()`.
-
-**Audio.** A `transit` sound already exists and is played. It is ~2.9 s, so
-either match the tunnel to it or lengthen the sound.
-
-**Build it as `src/tunnel/`** with a `preview.js`, per the existing pattern.
-
----
-
-## 2. Ring lighting in the facility
+## 1. Ring lighting in the facility
 
 Improved but still not there — the device is legible at room distance but
 does not dominate the space the way a hero prop should. The dais spot and a
@@ -44,7 +20,41 @@ as much as the ring — see the grazing-angle trap below.
 
 # Done
 
-## Raise the ring and ramp up to it  ✔  (was item 1)
+## Wormhole travel sequence  ✔  (was item 1)
+
+`src/tunnel/` — `WormholeTunnel` owns its own `THREE.Scene` and camera, and
+`Game._flyTunnel()` in `src/main.js` points the composer's `RenderPass` at
+them for the duration. Nothing about the world, the player controller or the
+ring is touched or torn down. `Phase.TUNNEL` is the phase; the flight is
+`TUNNEL_DURATION` (2.6 s) driven by scaled `dt`, so `engine.timeScale` works
+on it like everything else. `tools/shoot.mjs` photographs it, and
+`src/tunnel/preview.js` seeks to any point in the flight — its `setView`
+takes a normalised 0..1 position instead of a yaw, so `--views` frames are
+reproducible.
+
+Four things that were paid for in re-shoots. They are all about the *look*
+and none of them are visible in the code:
+
+- **Sample the noise anisotropically.** Many tiles around the circumference,
+  very few along the axis (`uScaleA/B` ≫ `uRepeatV`). Isotropic sampling gives
+  blobs of cloud, and the first pass rendered a featureless milk bath.
+- **Angular scales must be integers.** `u` wraps at the cylinder seam; a
+  fractional scale tears a visible diagonal down the frame.
+- **Filaments alone are not enough, and neither is a wash.** Carving the noise
+  hard gives sparks on black; adding an ungated soft body gives flat magenta.
+  It needs both, with the wash gated by the same streak term as the filaments
+  so the dark lanes survive.
+- **The curve amplitude has to beat the tube radius.** At an amplitude of 6
+  against a radius of 12–17 the vanishing point moved about 50 px across the
+  whole flight and the tunnel read as dead straight. It is the *ratio* that
+  matters. Note also that roll is invisible on a radially symmetric frame —
+  banking only reads against the asymmetry the bend puts in the picture.
+
+The `transit` cue is started inside `_flyTunnel`, not at the top of
+`transit()`: the fade-out and a first-visit `buildPlanet` sit in between, and
+starting it early drifts the thud at 2.02 s off the arrival.
+
+## Raise the ring and ramp up to it  ✔  (was item 2 of the original three)
 
 The device now presents a **deck** whose top face is the aperture's floor:
 `RING_DECK.sill` (0.80, ring-local) exported from `src/ring/ring.js`, with
@@ -98,6 +108,18 @@ top of the main ramp, not from overhead.
 
 **Wait for events, not delays.** `horizon.isOpen` flips well before
 `horizon:open` fires (the formation sequence runs to `T_SETTLE ≈ 3.4 s`).
+The same bit me in `tools/test-interaction.mjs`: the motor-loop assertion used
+to sample `ring._phase` at a fixed 1500 ms after committing an address. With
+`dt` clamped to 0.05 and `timeScale` at 10 the dial advances 0.5 s per *frame*,
+so a fixed delay lands wherever the host's frame rate puts it — that test
+failed 3/3 on a slower machine and passed on a faster one, on unmodified code.
+It now waits for `_phase === 'spin'`.
+
+**`page.evaluate` awaits a returned promise.** `probe(() => game.transit())`
+in `tools/shoot.mjs` blocks until the entire transit has finished, which makes
+anything mid-transit impossible to photograph. Return nothing —
+`probe(() => { game.transit(); })` — when you need the harness to keep running
+alongside a scripted sequence.
 
 ---
 

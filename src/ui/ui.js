@@ -283,6 +283,13 @@ const CSS = `
 .wx-ret .d{left:50%; top:50%; width:calc(var(--u)*.22); height:calc(var(--u)*.22);
   margin:calc(var(--u)*-.11) 0 0 calc(var(--u)*-.11);}
 
+/* HUD blackout — while the player is between worlds there is no world for
+   the objective, the reticle or the interaction prompt to refer to. */
+.wx-root.wx-nohud .wx-obj,
+.wx-root.wx-nohud .wx-ret,
+.wx-root.wx-nohud .wx-prompt,
+.wx-root.wx-nohud .wx-prog{opacity:0 !important; transition:opacity .18s ease;}
+
 /* dial progress readout */
 .wx-prog{position:absolute; right:calc(var(--u)*2.2); bottom:calc(var(--u)*2.2);
   width:calc(var(--u)*30); padding:calc(var(--u)*.7); opacity:0; transform:translateY(calc(var(--u)*.8));
@@ -1207,6 +1214,17 @@ export class UI {
   }
 
   // -- HUD ----------------------------------------------------------------
+
+  /**
+   * Blackout for the whole diegetic HUD. Used for the wormhole flight: the
+   * objective, reticle and prompt all refer to a world the player is not in
+   * for the duration, and reading "STEP THROUGH THE APERTURE" while already
+   * mid-trip is the tell.
+   */
+  setHudVisible(on) {
+    if (this.disposed) return;
+    this.root.classList.toggle('wx-nohud', !on);
+  }
 
   setObjective(text) {
     if (this.disposed) return;

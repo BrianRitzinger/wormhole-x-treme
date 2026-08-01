@@ -34,7 +34,7 @@ src/core/   rng+noise, the 39 glyphs, texture factory, renderer+post, bus
 src/ring/   the transit device        src/horizon/  the event horizon shader
 src/facility/ the chamber             src/planet/   seven biome archetypes
 src/player/ FPS controller            src/audio/    WebAudio synthesis
-src/ui/     CRT dialling console
+src/ui/     CRT dialling console      src/tunnel/   the trip between worlds
 ```
 
 Randomness goes through `makeRNG(seed)` / `Noise` in `src/core/rng.js`.
@@ -55,6 +55,16 @@ Each subsystem has an isolated preview that builds without the others:
 ```
 node tools/build.mjs --dev --entry src/ring/preview.js --out dist/preview-ring.html
 node tools/preview-shot.mjs --target dist/preview-ring.html --out shots/ring --actions dial
+```
+
+The tunnel's preview is first-person, so its `setView` takes a normalised
+point in the flight (0..1) instead of a yaw — each `--views` entry is one
+frame of the trip, seeked deterministically:
+
+```
+node tools/build.mjs --dev --entry src/tunnel/preview.js --out dist/preview-tunnel.html
+node tools/preview-shot.mjs --target dist/preview-tunnel.html --out shots/tunnel \
+     --views "0.10,0,0;0.28,0,0;0.42,0,0;0.56,0,0;0.70,0,0;0.84,0,0"
 ```
 
 ## The one habit that matters

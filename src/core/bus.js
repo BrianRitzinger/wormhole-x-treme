@@ -33,7 +33,8 @@ export const bus = {
  *   IDLE       – free roam in the embarkation room, ring dormant
  *   DIALING    – ring spinning / symbols locking
  *   OPEN       – event horizon established, walk-through allowed
- *   TRANSIT    – whiteout crossfade between worlds
+ *   TRANSIT    – whiteout at the threshold, either side of the trip
+ *   TUNNEL     – in the wormhole, flying it (src/tunnel)
  *   OFFWORLD   – free roam on the alien world
  *   SHUTDOWN   – horizon collapsing
  */
@@ -43,6 +44,7 @@ export const Phase = Object.freeze({
   DIALING: 'DIALING',
   OPEN: 'OPEN',
   TRANSIT: 'TRANSIT',
+  TUNNEL: 'TUNNEL',
   OFFWORLD: 'OFFWORLD',
   SHUTDOWN: 'SHUTDOWN',
 });

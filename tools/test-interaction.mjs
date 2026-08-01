@@ -71,14 +71,24 @@ t('committing an address closes the dialler and starts dialling',
 
 // The motor must still be audible while the band is turning — the fix has to
 // stop the loop, not delete it.
-const spinning = await page.evaluate(() => {
-  const a = window.__game.audio;
-  const live = [...(a._active || [])].filter((h) => !h.stopped);
-  return {
-    spinLoops: live.filter((h) => h.name === 'ring_spin_loop').length,
-    ringPhase: window.__game.ring._phase,
-  };
-});
+//
+// Wait for the band to actually be turning rather than sampling at a fixed
+// wall-clock offset. Under SwiftShader the whole dial advances in ~0.5 s
+// scaled steps, one per frame, so a fixed delay lands wherever the frame rate
+// happens to put it — this assertion used to fail or pass on the host's speed
+// rather than on the behaviour it is about.
+let spinning = { spinLoops: 0, ringPhase: 'never-span' };
+try {
+  spinning = await page.waitForFunction(() => {
+    const g = window.__game;
+    if (g.ring._phase !== 'spin') return null;
+    const live = [...(g.audio._active || [])].filter((h) => !h.stopped);
+    return {
+      spinLoops: live.filter((h) => h.name === 'ring_spin_loop').length,
+      ringPhase: g.ring._phase,
+    };
+  }, { timeout: 60000 }).then((h) => h.jsonValue());
+} catch { /* recorded by the assertion below */ }
 t('the motor loop is audible while the band is turning',
   spinning.spinLoops >= 1, JSON.stringify(spinning));
 
