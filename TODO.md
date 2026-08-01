@@ -8,13 +8,25 @@ two are finished and written up under **Done**.)
 
 ## 1. Ring lighting in the facility
 
-Improved but still not there — the device is legible at room distance but
-does not dominate the space the way a hero prop should. The dais spot and a
-cool rim exist (`src/facility/facility.js`, search `daisSpot` / `ringRim`).
+**Re-assess before touching this.** The headline symptom — "the ring does not
+dominate the space" — was substantially an *occlusion* bug, not a lighting
+one: nine misrotated conduits were drawn straight across the chamber at the
+aperture sill (see the axis trap below). With them gone the ring reads as a
+full circle and holds the centre of the frame. Re-shoot `02-spawn` and
+`07-facility-at-console` and judge what is actually left before turning
+anything up.
+
+What may still be true: the twelve ceiling lamp cones are the highest-contrast
+elements in the frame and scatter attention, and the floor markings make the
+bottom third brighter than the hero prop. The dais spot and a cool rim exist
+(`src/facility/facility.js`, search `daisSpot` / `ringRim`).
 
 Note before you turn anything up: `daisSpot` now rakes across a large flat
 transit deck that did not exist when it was aimed. Raising it lights the deck
-as much as the ring — see the grazing-angle trap below.
+as much as the ring — see the grazing-angle trap below. The cheaper lever is
+**emissive material on the ring** — in three.js it does not illuminate other
+surfaces, so it makes the ring the brightest object in the room without
+touching the deck at all.
 
 ---
 
@@ -97,6 +109,53 @@ separate passes of deck dressing had to come back out for this: a band across
 the sill and chevrons at the ramp head both re-drew the arch silhouette in
 light. Mark the *flanks*, keep the walk-through clear, and judge it from the
 top of the main ramp, not from overhead.
+
+**`tubeCyl`'s axis argument silently ruins composition.** `tubeCyl(r, len, seg,
+x, y, z, axis)` rotates a Y-cylinder onto the named axis. The nine wall
+conduits in `2h` were built with `'x'` while their length is `HZ * 2 - 1.2`
+(42.8 — the room's **Z** depth), so a run meant to hug the side wall was laid
+*across* the chamber, from x ≈ −4.7 to x ≈ +38 in a room only 34 wide. Five of
+them stacked at y = 3.00–4.12 — the aperture sill is 3.00 — drew five bars
+straight through the middle of the ring in every approach shot. I wrote it, I
+photographed it repeatedly, and I still filed the symptom under *lighting* and
+went off to tune the lamps behind the obstruction. Brian caught it on sight the
+first time he played: "what are those tubes in the middle of the view".
+
+Two lessons, both cheap: **sanity-check a length against the axis it is laid
+on**, and treat **missing collision as a symptom**. I never registered a
+`collider()` for these because I believed they were flat against an unreachable
+wall. Geometry you can walk through, in a project where solid things get
+colliders, is geometry that is not where I think it is.
+
+Third lesson, and the expensive one: **I am a bad judge of my own frames.** I
+had looked at these exact screenshots many times. Someone playing it for the
+first time named the problem in one sentence.
+
+**A rotated part is positioned by its rotation, not its centre.** Same class
+of bug, found the same way — Brian, on sight: "parts floating in the air like
+magic isn't your design." The dialling console's lectern deck used
+`tilt = -0.62`. Two consequences, neither visible in the code:
+
+- **The sign decides which edge rises.** A rotation of `+θ` about X drops the
+  `+Z` edge and lifts the `−Z` one. The player approaches the console from
+  `+Z`, so the *negative* tilt raised the near lip into a wall standing in
+  front of the buttons and pointed the work surface away from the player.
+- **A steep tilt lifts the part off its mount.** At 35.5° a 0.92 m deep plate
+  spans 0.53 m in Y, so a deck centred at 1.5 met the cap (top 1.24) at one
+  back corner and cantilevered the rest into the air. It read as floating
+  because it *was* floating, hinged on a single edge.
+
+The readout compounded it: a bare `PlaneGeometry` rotated `tilt - π/2`, which
+aims it at the ceiling, hooded, and detached. Three parts, one exploded view.
+
+The fix that matters is structural, not numeric: everything above the cap is
+now derived from `CAP_Y` and the deck's own normal (`nY`/`nZ`) rather than
+hand-tuned world coordinates, so the parts stay welded when any of it moves.
+**Hand-placing each piece of an assembly in world space is what made this
+fragile** — derive from one datum and the assembly cannot explode.
+
+`src/facility/preview.js` frames the console tightly; use it rather than a
+full playtest when moving any of this.
 
 **The headless harness renders through SwiftShader at ~1 fps.**
 - Frame timings from it are meaningless. Judge cost by draw calls and

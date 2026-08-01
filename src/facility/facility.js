@@ -638,10 +638,13 @@ export function buildFacility({ rng } = {}) {
   for (const sx of [-1, 1]) {
     const wx = sx * (HX - 0.42);
     for (let k = 0; k < 4; k++) {
-      B.rubber.add(tubeCyl(0.075, HZ * 2 - 1.2, 6, wx - sx * (k % 2) * 0.18, 0.36 + Math.floor(k / 2) * 0.19, 0, 'x'));
+      B.rubber.add(tubeCyl(0.075, HZ * 2 - 1.2, 6, wx - sx * (k % 2) * 0.18, 0.36 + Math.floor(k / 2) * 0.19, 0, 'z'));
     }
     for (let k = 0; k < 5; k++) {
-      B.alloy.add(tubeCyl(0.105, HZ * 2 - 1.2, 7, sx * (HX - 0.32), 3.0 + k * 0.28, 0, 'x'));
+      // 'z' not 'x': these run the LENGTH of the chamber against the side
+      // walls. With 'x' the 42.8 m run was laid across the room at the
+      // aperture sill (3.0) and drew five bars straight through the ring.
+      B.alloy.add(tubeCyl(0.105, HZ * 2 - 1.2, 7, sx * (HX - 0.32), 3.0 + k * 0.28, 0, 'z'));
     }
     for (let z = -20; z <= 20; z += 2.5) {
       B.steel.add(box(0.5, 0.1, 0.14, sx * (HX - 0.28), 2.86, z));
@@ -713,27 +716,44 @@ export function buildFacility({ rng } = {}) {
   const consolePosition = new THREE.Vector3(CONSOLE_POS[0], CONSOLE_POS[1], CONSOLE_POS[2]);
   {
     const cx = CONSOLE_POS[0], cz = CONSOLE_POS[2];
+
+    // One body, not a stack of plates. Everything above the cap is positioned
+    // from CAP_Y and the deck's own normal, so the parts stay welded together
+    // if any of it moves. The player approaches from +Z; that is the front.
+    const CAP_Y = 1.24;                                // top face of the cap
+    const TILT = 0.34;                                 // ~19.5° work surface
+    const nY = Math.cos(TILT), nZ = Math.sin(TILT);    // the deck's normal
+
     B.dark.add(box(1.7, 0.12, 1.25, cx, 0.06, cz));                      // floor plinth
     B.alloy.add(box(1.45, 1.0, 1.0, cx, 0.62, cz));                      // body
-    B.alloy.add(box(1.6, 0.14, 1.12, cx, 1.17, cz));                     // cap
+    B.alloy.add(box(1.6, 0.14, 1.12, cx, CAP_Y - 0.07, cz));             // cap
     B.dark.add(box(1.32, 0.5, 0.16, cx, 0.62, cz + 0.5));                // vent slot
     for (let k = 0; k < 6; k++) B.alloy.add(box(1.3, 0.04, 0.08, cx, 0.42 + k * 0.08, cz + 0.53));
-    // angled lectern top
-    const tilt = -0.62;
-    B.alloy.add(box(1.55, 0.16, 0.92, cx, 1.5, cz + 0.16, tilt));
-    B.dark.add(box(1.32, 0.06, 0.72, cx, 1.545, cz + 0.19, tilt));       // recessed panel
-    // control buttons in the recess
+
+    // Angled lectern deck. TILT is POSITIVE so the near edge sits low and the
+    // far edge rises — a surface you read from the front. Negative tilt raises
+    // the near lip into a wall that hides the buttons behind it.
+    const deckY = 1.42, deckZ = cz + 0.10;
+    B.alloy.add(box(1.55, 0.16, 0.92, cx, deckY, deckZ, TILT));
+    const panY = deckY + 0.06 * nY, panZ = deckZ + 0.06 * nZ;
+    B.dark.add(box(1.32, 0.06, 0.72, cx, panY, panZ, TILT));             // recessed panel
+    // Control buttons standing proud of the recess. lz runs up the deck, so it
+    // moves a button -lz*nZ in Y and +lz*nY in Z — the deck's own axes.
+    const btnY = panY + 0.055 * nY, btnZ = panZ + 0.055 * nZ;
     for (let r = 0; r < 3; r++) {
       for (let c2 = 0; c2 < 7; c2++) {
         const lx = -0.55 + c2 * 0.185, lz = -0.2 + r * 0.2;
-        const yy = 1.575 + lz * Math.sin(tilt) * -1;
-        B.alloy.add(box(0.11, 0.05, 0.11, cx + lx, yy + 0.03, cz + 0.19 + lz * Math.cos(tilt), tilt));
+        B.alloy.add(box(0.11, 0.05, 0.11, cx + lx, btnY - lz * nZ, btnZ + lz * nY, TILT));
       }
     }
-    // glowing readout under a hood
-    B.warm.addRaw(place(new THREE.PlaneGeometry(1.15, 0.42), cx, 1.79, cz - 0.16, tilt - Math.PI / 2));
-    B.alloy.add(box(1.3, 0.1, 0.5, cx, 1.86, cz - 0.34, tilt));          // visor hood
-    B.alloy.add(box(1.3, 0.34, 0.1, cx, 1.72, cz - 0.52));
+
+    // Readout: a back panel standing on the cap with the screen on its front
+    // face and a hood over the top. It was a bare plane floating at y 1.79
+    // facing upward at the ceiling, which is why nothing read as a monitor.
+    B.alloy.add(box(1.4, 0.78, 0.20, cx, CAP_Y + 0.39, cz - 0.46));      // back panel
+    B.warm.addRaw(place(new THREE.PlaneGeometry(1.15, 0.42), cx, CAP_Y + 0.56, cz - 0.355));
+    B.alloy.add(box(1.34, 0.08, 0.30, cx, CAP_Y + 0.82, cz - 0.40));     // visor hood
+
     // grab rails
     for (const sx of [-1, 1]) {
       B.alloy.add(tubeCyl(0.04, 0.95, 6, cx + sx * 0.8, 1.05, cz + 0.05, 'x'));
@@ -741,7 +761,7 @@ export function buildFacility({ rng } = {}) {
       B.alloy.add(cyl(0.04, 0.04, 0.22, 6, cx + sx * 0.8, 1.16, cz - 0.4));
     }
     B.hazard.add(box(1.75, 0.1, 1.3, cx, 0.015, cz));                    // painted footprint
-    collider(cx - 0.85, 0, cz - 0.65, cx + 0.85, 1.35, cz + 0.65);
+    collider(cx - 0.85, 0, cz - 0.65, cx + 0.85, 1.5, cz + 0.65);
   }
 
   // -------------------------------------------------------------------------

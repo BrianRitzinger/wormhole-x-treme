@@ -57,6 +57,15 @@ node tools/build.mjs --dev --entry src/ring/preview.js --out dist/preview-ring.h
 node tools/preview-shot.mjs --target dist/preview-ring.html --out shots/ring --actions dial
 ```
 
+`src/facility/preview.js` builds the whole chamber but frames tightly on the
+dialling console — the fast loop for any prop-scale work in the room:
+
+```
+node tools/build.mjs --dev --entry src/facility/preview.js --out dist/preview-facility.html
+node tools/preview-shot.mjs --target dist/preview-facility.html --out shots/console \
+     --views "0,0.06,3.4;1.5708,0.06,3.4;0.7854,0.28,3.6"
+```
+
 The tunnel's preview is first-person, so its `setView` takes a normalised
 point in the flight (0..1) instead of a yaw — each `--views` entry is one
 frame of the trip, seeked deterministically:
